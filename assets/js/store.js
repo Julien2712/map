@@ -26,7 +26,7 @@ Pith.store = (() => {
       place: str(o.place, 80),
       org: str(o.org, 60),
       link: safeUrl(o.link),
-      free: o.free === true,
+      price: o.price === 'free' || o.price === 'paid' ? o.price : (o.free === true ? 'free' : ''),
       recur: o.recur === 'weekly' ? 'weekly' : '',
       desc: str(o.desc, 500),
       lat: Number(o.lat),

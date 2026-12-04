@@ -202,3 +202,4 @@ body.has-card .panel{bottom:14px;max-height:none}
 }
 
 .logo{display:block;flex:none;width:38px;height:38px}
+.free-tag.paid{color:var(--clay);border-color:var(--clay)}

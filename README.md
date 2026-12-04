@@ -5,7 +5,7 @@ proposition d'événements et modération.
 
 ## Fonctions
 
-- Ruban des 7 prochains jours (point = il se passe quelque chose), filtres catégorie / gratuit, recherche
+- Ruban des 7 prochains jours (point = il se passe quelque chose), filtres catégorie / gratuit / payant, recherche
 - Temps de marche depuis le centre-ville, avec trait pointillé sur la carte
 - Pulsation des événements du jour, événements qui se répètent chaque semaine (marchés…)
 - Sur mobile, la liste est un tiroir qu'on fait glisser (réduit / moitié / plein)

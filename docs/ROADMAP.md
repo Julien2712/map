@@ -2,7 +2,7 @@
 
 ## 1. Base de données (Supabase suggéré)
 Table `events` : `id uuid`, `title`, `category`, `date`, `time`, `place`, `description`,
-`organizer`, `link`, `is_free`, `recurrence` (`weekly` ou vide), `lat`, `lng`, `status` (`pending` / `approved`), `created_at`.
+`organizer`, `link`, `price` (`free` / `paid` / vide), `recurrence` (`weekly` ou vide), `lat`, `lng`, `status` (`pending` / `approved`), `created_at`.
 
 - Remplacer `load()` / `save()` dans `assets/js/store.js` par des appels à l'API.
 - Lecture publique limitée aux événements `approved` (Row Level Security).

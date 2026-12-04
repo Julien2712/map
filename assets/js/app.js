@@ -33,7 +33,7 @@
   const layer = L.layerGroup().addTo(map);       // épingles
   const walkLayer = L.layerGroup().addTo(map);   // trait « à pied depuis le centre »
   let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, openedAt = 0;
-  const filter = { cats: new Set(), q: '', day: null, free: false };
+  const filter = { cats: new Set(), q: '', day: null, price: null };
 
   const pinIcon = (e, active) => L.divIcon({
     className: `pin cat-${e.cat}` + (active ? ' active' : ''),
@@ -50,7 +50,7 @@
     return events.filter(e => e.status === 'approved').map(withWhen)
       .filter(e => e.when >= t)
       .filter(e => !filter.cats.size || filter.cats.has(e.cat))
-      .filter(e => !filter.free || e.free)
+      .filter(e => !filter.price || e.price === filter.price)
       .filter(e => !q || (e.title + ' ' + e.place + ' ' + e.org + ' ' + e.desc).toLowerCase().includes(q))
       .filter(e => ignoreDay || !filter.day || e.when === filter.day)
       .sort(byWhen);
@@ -66,6 +66,7 @@
   }
 
   const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'lien'; } };
+  const priceTag = e => e.price === 'free' ? '<span class="free-tag">Gratuit</span>' : e.price === 'paid' ? '<span class="free-tag paid">Payant</span>' : '';
   const recurText = e => `Tous les ${fmtDate(e.date, { weekday: 'long' })}s`;
 
   /* ========= Rendu ========= */
@@ -73,7 +74,8 @@
     $('#chips').innerHTML = Object.entries(cats).map(([k, c]) =>
       `<button type="button" class="chip cat-${k}" data-cat="${k}" aria-pressed="${filter.cats.has(k)}"><i></i>${esc(c.label)}</button>`).join('')
       + '<span class="sep" aria-hidden="true"></span>'
-      + `<button type="button" class="chip tog" data-tog="free" aria-pressed="${filter.free}">Gratuit</button>`;
+      + `<button type="button" class="chip tog" data-price="free" aria-pressed="${filter.price === 'free'}">Gratuit</button>`
+      + `<button type="button" class="chip tog" data-price="paid" aria-pressed="${filter.price === 'paid'}">Payant</button>`;
     $('#fCat').innerHTML = Object.entries(cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
   }
 
@@ -95,7 +97,7 @@
     $('#list').innerHTML = n ? list.map(e =>
       `<button type="button" class="evt cat-${e.cat}" data-id="${esc(e.id)}" aria-current="${e.id === selectedId}">
         <div class="date-badge"><b>${esc(fmtDate(e.when, { day: 'numeric' }))}</b><span>${esc(fmtDate(e.when, { month: 'short' }))}</span></div>
-        <div class="evt-body"><h3>${esc(e.title)}${e.free ? '<span class="free-tag">Gratuit</span>' : ''}</h3>
+        <div class="evt-body"><h3>${esc(e.title)}${priceTag(e)}</h3>
         <p>${e.time ? esc(e.time) + ' · ' : ''}${esc(e.place)}${e.recur ? ' · chaque semaine' : ''}</p></div></button>`).join('')
       : '<div class="empty">Aucun événement ne correspond.<br>Pourquoi pas en proposer un ?</div>';
   }
@@ -129,7 +131,7 @@
     card.className = `float card cat-${e.cat}`;
     card.innerHTML = `<div class="card-band"></div><div class="card-inner">
       <button class="btn small icon close" type="button" data-act="close" aria-label="Fermer la fiche">✕</button>
-      <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${e.free ? '<span class="free-tag">Gratuit</span>' : ''}</div>
+      <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${priceTag(e)}</div>
       <h2>${esc(e.title)}</h2>
       <div class="meta">
         <span>${ico.cal}<span>${esc(fmtDate(e.when, { weekday: 'long', day: 'numeric', month: 'long' }))}${e.time ? ' · ' + esc(e.time) : ''}</span></span>
@@ -164,9 +166,9 @@
 
   /* ========= Filtres, liste, fiche ========= */
   $('#chips').addEventListener('click', ev => {
-    const c = ev.target.closest('[data-cat]'), t = ev.target.closest('[data-tog]');
+    const c = ev.target.closest('[data-cat]'), t = ev.target.closest('[data-price]');
     if (c) filter.cats.has(c.dataset.cat) ? filter.cats.delete(c.dataset.cat) : filter.cats.add(c.dataset.cat);
-    else if (t) filter[t.dataset.tog] = !filter[t.dataset.tog];
+    else if (t) filter.price = filter.price === t.dataset.price ? null : t.dataset.price;
     else return;
     renderChips(); render();
   });
@@ -281,7 +283,7 @@
     const ll = pickedLatLng || { lat: config.CENTER[0], lng: config.CENTER[1] };
     const e = store.clean({
       id: utils.uid(), title: fd.get('title'), cat: fd.get('cat'), date: fd.get('date'), time: fd.get('time') || '',
-      place: fd.get('place'), org: fd.get('org') || '', link: fd.get('link') || '', free: fd.get('free') === 'on', recur: fd.get('recur') === 'on' ? 'weekly' : '',
+      place: fd.get('place'), org: fd.get('org') || '', link: fd.get('link') || '', price: fd.get('price') || '', recur: fd.get('recur') === 'on' ? 'weekly' : '',
       desc: fd.get('desc'), lat: ll.lat, lng: ll.lng, status: auth.isAdmin() ? 'approved' : 'pending'
     });
     if (!e || e.title.length < 3) { err.textContent = 'Renseigne au moins un titre (3 caractères) et une date.'; return; }
