@@ -288,6 +288,7 @@
     });
     if (!e || e.title.length < 3) { err.textContent = 'Renseigne au moins un titre (3 caractères) et une date.'; return; }
     if (!e.place) { err.textContent = 'Indique le lieu.'; return; }
+    if (!e.price) { err.textContent = 'Indique si l\u2019événement est gratuit ou payant.'; return; }
     if (fd.get('link') && !e.link) { err.textContent = 'Le lien doit commencer par https:// (ex. https://monsite.fr).'; return; }
     if (e.date < todayISO()) { err.textContent = 'La date doit être aujourd’hui ou plus tard.'; return; }
 
