@@ -2,7 +2,7 @@
 
 ## 1. Base de données (Supabase suggéré)
 Table `events` : `id uuid`, `title`, `category`, `date`, `time`, `place`, `description`,
-`organizer`, `is_free`, `recurrence` (`weekly` ou vide), `lat`, `lng`, `status` (`pending` / `approved`), `created_at`.
+`organizer`, `link`, `is_free`, `recurrence` (`weekly` ou vide), `lat`, `lng`, `status` (`pending` / `approved`), `created_at`.
 
 - Remplacer `load()` / `save()` dans `assets/js/store.js` par des appels à l'API.
 - Lecture publique limitée aux événements `approved` (Row Level Security).
@@ -21,4 +21,3 @@ Table `events` : `id uuid`, `title`, `category`, `date`, `time`, `place`, `descr
 
 ## Notes
 - Les liens directs (`#evt=id`) et « Partager » ne marcheront pour tout le monde qu'avec la base de données : aujourd'hui les événements sont dans le navigateur de chacun.
-- Les favoris restent locaux à chaque visiteur (ou à lier à un compte plus tard).

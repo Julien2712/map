@@ -5,7 +5,6 @@
   const { $, esc, fmtDate, todayISO, addDays, toast } = utils;
 
   let events = store.load();
-  const favs = store.loadFavs();
   const persist = () => store.save(events);
   const withWhen = e => ({ ...e, when: store.when(e) });
 
@@ -16,8 +15,7 @@
     pin: svg('<path d="M10 17.500s-5.500-5-5.500-9a5.500 5.500 0 0111 0c0 4-5.500 9-5.500 9z"/><circle cx="10" cy="8.500" r="2"/>'),
     walk: svg('<circle cx="11" cy="4" r="1.600"/><path d="M11 6.500L8.500 10l2.500 2 1 4.500M8.500 10L6 11.500M11 6.500l2.500 2.500 2 .5M11 12l-2 4.500"/>'),
     repeat: svg('<path d="M4 9V8a3 3 0 013-3h8l-2-2M16 11v1a3 3 0 01-3 3H5l2 2"/>'),
-    user: svg('<circle cx="10" cy="7" r="3"/><path d="M4 16.500c.8-3 3-4.500 6-4.500s5.200 1.500 6 4.500"/>'),
-    heart: (on) => svg('<path d="M10 16.500S3.500 12.500 3.500 8A3.500 3.500 0 0110 6a3.500 3.500 0 016.500 2c0 4.500-6.500 8.500-6.500 8.500z"/>', on ? 'currentColor' : 'none')
+    user: svg('<circle cx="10" cy="7" r="3"/><path d="M4 16.500c.8-3 3-4.500 6-4.500s5.200 1.500 6 4.500"/>')
   };
 
   /* ========= Carte ========= */
@@ -35,7 +33,7 @@
   const layer = L.layerGroup().addTo(map);       // épingles
   const walkLayer = L.layerGroup().addTo(map);   // trait « à pied depuis le centre »
   let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, openedAt = 0;
-  const filter = { cats: new Set(), q: '', day: null, free: false, fav: false };
+  const filter = { cats: new Set(), q: '', day: null, free: false };
 
   const pinIcon = (e, active) => L.divIcon({
     className: `pin cat-${e.cat}` + (active ? ' active' : ''),
@@ -53,7 +51,6 @@
       .filter(e => e.when >= t)
       .filter(e => !filter.cats.size || filter.cats.has(e.cat))
       .filter(e => !filter.free || e.free)
-      .filter(e => !filter.fav || favs.has(e.id))
       .filter(e => !q || (e.title + ' ' + e.place + ' ' + e.org + ' ' + e.desc).toLowerCase().includes(q))
       .filter(e => ignoreDay || !filter.day || e.when === filter.day)
       .sort(byWhen);
@@ -68,6 +65,7 @@
       : { text: `≈ ${(m / 1000).toFixed(1).replace('.', ',')} km du centre-ville`, short: `${(m / 1000).toFixed(1).replace('.', ',')} km` };
   }
 
+  const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'lien'; } };
   const recurText = e => `Tous les ${fmtDate(e.date, { weekday: 'long' })}s`;
 
   /* ========= Rendu ========= */
@@ -75,8 +73,7 @@
     $('#chips').innerHTML = Object.entries(cats).map(([k, c]) =>
       `<button type="button" class="chip cat-${k}" data-cat="${k}" aria-pressed="${filter.cats.has(k)}"><i></i>${esc(c.label)}</button>`).join('')
       + '<span class="sep" aria-hidden="true"></span>'
-      + `<button type="button" class="chip tog" data-tog="free" aria-pressed="${filter.free}">Gratuit</button>`
-      + `<button type="button" class="chip tog" data-tog="fav" aria-pressed="${filter.fav}">Mes favoris</button>`;
+      + `<button type="button" class="chip tog" data-tog="free" aria-pressed="${filter.free}">Gratuit</button>`;
     $('#fCat').innerHTML = Object.entries(cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
   }
 
@@ -98,7 +95,7 @@
     $('#list').innerHTML = n ? list.map(e =>
       `<button type="button" class="evt cat-${e.cat}" data-id="${esc(e.id)}" aria-current="${e.id === selectedId}">
         <div class="date-badge"><b>${esc(fmtDate(e.when, { day: 'numeric' }))}</b><span>${esc(fmtDate(e.when, { month: 'short' }))}</span></div>
-        <div class="evt-body"><h3>${esc(e.title)}${favs.has(e.id) ? `<span class="fav">${ico.heart(true)}</span>` : ''}${e.free ? '<span class="free-tag">Gratuit</span>' : ''}</h3>
+        <div class="evt-body"><h3>${esc(e.title)}${e.free ? '<span class="free-tag">Gratuit</span>' : ''}</h3>
         <p>${e.time ? esc(e.time) + ' · ' : ''}${esc(e.place)}${e.recur ? ' · chaque semaine' : ''}</p></div></button>`).join('')
       : '<div class="empty">Aucun événement ne correspond.<br>Pourquoi pas en proposer un ?</div>';
   }
@@ -128,7 +125,7 @@
     document.body.classList.toggle('has-card', !!raw);
     renderWalk(raw && withWhen(raw));
     if (!raw) { card.innerHTML = ''; return; }
-    const e = withWhen(raw), c = cats[e.cat], w = walkInfo(e), isFav = favs.has(e.id);
+    const e = withWhen(raw), c = cats[e.cat], w = walkInfo(e);
     card.className = `float card cat-${e.cat}`;
     card.innerHTML = `<div class="card-band"></div><div class="card-inner">
       <button class="btn small icon close" type="button" data-act="close" aria-label="Fermer la fiche">✕</button>
@@ -143,10 +140,10 @@
       </div>
       ${e.desc ? `<p class="desc">${esc(e.desc)}</p>` : ''}
       <div class="card-actions">
-        <a class="btn small primary" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/directions?to=${e.lat.toFixed(5)}%2C${e.lng.toFixed(5)}">Itinéraire</a>
+        ${e.link ? `<a class="btn small primary" target="_blank" rel="noopener noreferrer nofollow" href="${esc(e.link)}">Voir le site · ${esc(hostOf(e.link))}</a>` : ''}
+        <a class="btn small${e.link ? '' : ' primary'}" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/directions?to=${e.lat.toFixed(5)}%2C${e.lng.toFixed(5)}">Itinéraire</a>
         <button class="btn small" type="button" data-act="ics">Ajouter à mon agenda</button>
         <button class="btn small" type="button" data-act="share">Partager</button>
-        <button class="btn small${isFav ? ' on' : ''}" type="button" data-act="fav" aria-pressed="${isFav}">${ico.heart(isFav)} ${isFav ? 'Gardé' : 'Garder'}</button>
       </div></div>`;
   }
 
@@ -187,10 +184,6 @@
     if (a.dataset.act === 'close') return deselect();
     if (!raw) return;
     if (a.dataset.act === 'ics') { ics.download(withWhen(raw)); toast('Fichier d’agenda téléchargé : ouvre-le pour l’ajouter.'); }
-    if (a.dataset.act === 'fav') {
-      favs.has(raw.id) ? favs.delete(raw.id) : favs.add(raw.id);
-      store.saveFavs(favs); render();
-    }
     if (a.dataset.act === 'share') {
       const url = location.origin + location.pathname + '#evt=' + encodeURIComponent(raw.id);
       (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
@@ -250,11 +243,12 @@
     const ll = pickedLatLng || { lat: config.CENTER[0], lng: config.CENTER[1] };
     const e = store.clean({
       id: utils.uid(), title: fd.get('title'), cat: fd.get('cat'), date: fd.get('date'), time: fd.get('time') || '',
-      place: fd.get('place'), org: fd.get('org') || '', free: fd.get('free') === 'on', recur: fd.get('recur') === 'on' ? 'weekly' : '',
+      place: fd.get('place'), org: fd.get('org') || '', link: fd.get('link') || '', free: fd.get('free') === 'on', recur: fd.get('recur') === 'on' ? 'weekly' : '',
       desc: fd.get('desc'), lat: ll.lat, lng: ll.lng, status: auth.isAdmin() ? 'approved' : 'pending'
     });
     if (!e || e.title.length < 3) { err.textContent = 'Renseigne au moins un titre (3 caractères) et une date.'; return; }
     if (!e.place) { err.textContent = 'Indique le lieu.'; return; }
+    if (fd.get('link') && !e.link) { err.textContent = 'Le lien doit commencer par https:// (ex. https://monsite.fr).'; return; }
     if (e.date < todayISO()) { err.textContent = 'La date doit être aujourd’hui ou plus tard.'; return; }
 
     events.push(e); persist(); utils.safeSet(localStorage, 'pith_last_post', String(Date.now()));

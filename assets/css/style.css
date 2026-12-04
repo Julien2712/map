@@ -139,7 +139,7 @@ dialog::backdrop{background:rgba(31,43,35,.45)}
 .btn.on-dark{color:#fff;border-color:#ffffff66}
 .pick-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 
-/* ===== v2 : ruban de jours, favoris, icônes, pulsation ===== */
+/* ===== v2 : ruban de jours, icônes, pulsation ===== */
 .ico{width:16px;height:16px;flex:none;vertical-align:-3px}
 .panel-head h2{margin:0;display:block}
 .head-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px}
@@ -161,7 +161,6 @@ dialog::backdrop{background:rgba(31,43,35,.45)}
 .chip.tog i{display:none}
 .chip.tog[aria-pressed="true"]{background:var(--clay);border-color:var(--clay)}
 .sep{width:1px;background:var(--line);margin:2px 2px}
-.evt .fav{color:var(--clay);margin-left:4px}
 .evt h3{display:flex;align-items:center;gap:2px}
 .free-tag{margin-left:auto;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--moss);border:1px solid var(--moss);border-radius:999px;padding:1px 8px}
 .tag-row{display:flex;align-items:center;gap:10px;padding-right:36px}

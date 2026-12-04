@@ -4,6 +4,15 @@
 Pith.store = (() => {
   const { config, cats, utils } = Pith;
 
+  /* Accepte uniquement une adresse http(s) valide, sinon chaîne vide. */
+  function safeUrl(v) {
+    if (typeof v !== 'string') return '';
+    try {
+      const u = new URL(v.trim());
+      return (u.protocol === 'https:' || u.protocol === 'http:') && u.href.length <= 300 ? u.href : '';
+    } catch { return ''; }
+  }
+
   /* Valide et nettoie un événement venant de n'importe quelle source (stockage, formulaire, API). */
   function clean(o) {
     if (!o || typeof o !== 'object') return null;
@@ -16,6 +25,7 @@ Pith.store = (() => {
       time: /^\d{2}:\d{2}$/.test(o.time) ? o.time : '',
       place: str(o.place, 80),
       org: str(o.org, 60),
+      link: safeUrl(o.link),
       free: o.free === true,
       recur: o.recur === 'weekly' ? 'weekly' : '',
       desc: str(o.desc, 500),
@@ -49,15 +59,6 @@ Pith.store = (() => {
     return utils.iso(base);
   }
 
-  /* Favoris : propres à chaque visiteur, gardés dans son navigateur. */
-  const FAV_KEY = 'pith_favs_v1';
-  function loadFavs() {
-    try {
-      const a = JSON.parse(utils.safeGet(localStorage, FAV_KEY) || '[]');
-      return new Set(Array.isArray(a) ? a.filter(x => typeof x === 'string' && x.length <= 40) : []);
-    } catch { return new Set(); }
-  }
-  const saveFavs = set => utils.safeSet(localStorage, FAV_KEY, JSON.stringify([...set]));
 
-  return { clean, load, save, when, loadFavs, saveFavs };
+  return { clean, load, save, when };
 })();

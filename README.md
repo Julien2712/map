@@ -5,10 +5,10 @@ proposition d'événements et modération.
 
 ## Fonctions
 
-- Ruban des 7 prochains jours (point = il se passe quelque chose), filtres catégorie / gratuit / favoris, recherche
+- Ruban des 7 prochains jours (point = il se passe quelque chose), filtres catégorie / gratuit, recherche
 - Temps de marche depuis le centre-ville, avec trait pointillé sur la carte
 - Pulsation des événements du jour, événements qui se répètent chaque semaine (marchés…)
-- « Ajouter à mon agenda » (fichier .ics), lien direct vers un événement, favoris, « Surprends-moi »
+- « Ajouter à mon agenda » (fichier .ics), lien direct vers un événement, « Surprends-moi », lien vers le site de l'événement
 
 > **État : prototype (façade).** Les données sont stockées dans le navigateur (`localStorage`) et la
 > modération n'est pas réellement sécurisée. Voir [docs/ROADMAP.md](docs/ROADMAP.md).
