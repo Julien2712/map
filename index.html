@@ -10,6 +10,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 
+<meta name="theme-color" content="#2f4a3a">
+<link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+<link rel="alternate icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Karla:wght@400;500;700&display=swap" rel="stylesheet">
@@ -24,11 +28,7 @@
 
 <header class="float topbar">
   <div class="brand">
-    <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
-      <circle cx="17" cy="17" r="16" fill="#2f4a3a"/>
-      <path d="M17 7c5 3 7 8 4 13-1.500 2.500-4 3.500-6 3.500-1-5 0-11 2-16.500z" fill="#a9c58f"/>
-      <path d="M17 24V14" stroke="#f5f2e9" stroke-width="1.500" stroke-linecap="round"/>
-    </svg>
+    <img class="logo" src="assets/img/logo.svg" width="38" height="38" alt="">
     <div><b>Pithiviers</b><small>Agenda des sorties · 45300</small></div>
   </div>
   <button class="btn primary" id="btnAdd" type="button"><span aria-hidden="true">＋</span><span class="lbl">Proposer un événement</span></button>
@@ -37,12 +37,14 @@
 
 <aside class="float panel" id="panel" aria-label="Liste des événements">
   <div class="panel-head">
+    <div class="sheet-top" id="sheetTop">
+    <div class="grabber" aria-hidden="true"><span></span></div>
     <div class="head-row">
       <div><h2>À venir</h2><p class="sub" id="count"></p></div>
       <div class="head-btns">
         <button class="btn small" id="btnSurprise" type="button">Surprends-moi</button>
-        <button class="btn small sheet-toggle" id="sheetToggle" type="button" aria-expanded="false">Liste</button>
       </div>
+    </div>
     </div>
     <div class="strip" id="strip" role="group" aria-label="Choisir un jour"></div>
     <input class="search" id="search" type="search" placeholder="Rechercher un événement, un lieu…" aria-label="Rechercher" maxlength="60" autocomplete="off">

@@ -8,6 +8,7 @@ proposition d'événements et modération.
 - Ruban des 7 prochains jours (point = il se passe quelque chose), filtres catégorie / gratuit, recherche
 - Temps de marche depuis le centre-ville, avec trait pointillé sur la carte
 - Pulsation des événements du jour, événements qui se répètent chaque semaine (marchés…)
+- Sur mobile, la liste est un tiroir qu'on fait glisser (réduit / moitié / plein)
 - « Ajouter à mon agenda » (fichier .ics), lien direct vers un événement, « Surprends-moi », lien vers le site de l'événement
 
 > **État : prototype (façade).** Les données sont stockées dans le navigateur (`localStorage`) et la
@@ -30,6 +31,7 @@ La connexion modération demande HTTPS ou localhost. Mot de passe de démo : `pi
 .
 ├── index.html            Page unique (structure + politique de sécurité CSP)
 ├── assets/
+│   ├── img/              Logo (SVG), favicon et icône d'écran d'accueil
 │   ├── css/style.css     Styles (thème papier / vert, responsive)
 │   └── js/
 │       ├── config.js     Réglages : centre de la carte, limites, catégories

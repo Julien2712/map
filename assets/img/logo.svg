@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Pithiviers">
+  <path d="M32 61C32 61 11 43 11 26a21 21 0 1 1 42 0C53 43 32 61 32 61z" fill="#2f4a3a"/>
+  <circle cx="32" cy="26" r="14.6" fill="#f5f2e9"/>
+  <circle cx="32" cy="26" r="14.6" fill="none" stroke="#6f8f5e" stroke-width="1.4" stroke-dasharray="2.2 2.2"/>
+  <g fill="none" stroke="#2f4a3a" stroke-width="1.7" stroke-linecap="round"><path d="M32 23.2Q37.4 17.4 42.6 19.4" transform="rotate(0 32 26)"/><path d="M32 23.2Q37.4 17.4 42.6 19.4" transform="rotate(45 32 26)"/><path d="M32 23.2Q37.4 17.4 42.6 19.4" transform="rotate(90 32 26)"/><path d="M32 23.2Q37.4 17.4 42.6 19.4" transform="rotate(135 32 26)"/><path d="M32 23.2Q37.4 17.4 42.6 19.4" transform="rotate(180 32 26)"/><path d="M32 23.2Q37.4 17.4 42.6 19.4" transform="rotate(225 32 26)"/><path d="M32 23.2Q37.4 17.4 42.6 19.4" transform="rotate(270 32 26)"/><path d="M32 23.2Q37.4 17.4 42.6 19.4" transform="rotate(315 32 26)"/></g>
+  <circle cx="32" cy="26" r="2.4" fill="#c0623a"/>
+</svg>

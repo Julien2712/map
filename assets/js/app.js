@@ -195,14 +195,52 @@
     const pool = visible().filter(e => e.id !== selectedId);
     if (!pool.length) return toast('Rien à te proposer avec ces filtres.');
     select(pool[Math.floor(Math.random() * pool.length)].id);
-    if (matchMedia('(max-width:760px)').matches) $('#panel').classList.add('collapsed');
   });
 
-  $('#sheetToggle').addEventListener('click', () => {
-    const collapsed = $('#panel').classList.toggle('collapsed');
-    $('#sheetToggle').setAttribute('aria-expanded', String(!collapsed));
+  /* ========= Tiroir mobile : 3 positions (réduit / moitié / plein) ========= */
+  const mq = matchMedia('(max-width:760px)');
+  const panel = $('#panel'), sheetTop = $('#sheetTop');
+  const root = document.documentElement;
+  let snaps = [0, 0, 0], snapIdx = 1, drag = null;
+
+  function computeSnaps() {
+    const min = sheetTop.offsetHeight + 2, max = Math.round(innerHeight - 86);
+    const mid = Math.round(Math.min(Math.max(innerHeight * 0.46, min + 120), max - 60));
+    return [min, mid, max];
+  }
+  function setHeight(h) { panel.style.height = h + 'px'; root.style.setProperty('--sheet-h', h + 'px'); }
+  function snapTo(i) { snaps = computeSnaps(); snapIdx = i; panel.classList.remove('dragging'); setHeight(snaps[i]); }
+  function layoutSheet() {
+    if (mq.matches) snapTo(snapIdx);
+    else { panel.style.height = ''; root.style.removeProperty('--sheet-h'); }
+  }
+  const nearest = h => snaps.reduce((b, v, i) => Math.abs(v - h) < Math.abs(snaps[b] - h) ? i : b, 0);
+
+  sheetTop.addEventListener('pointerdown', ev => {
+    if (!mq.matches || ev.target.closest('button')) return;
+    snaps = computeSnaps();
+    drag = { y: ev.clientY, h: panel.offsetHeight, t: performance.now(), moved: false };
+    sheetTop.setPointerCapture(ev.pointerId);
+    panel.classList.add('dragging');
   });
-  if (matchMedia('(max-width:760px)').matches) $('#panel').classList.add('collapsed');
+  sheetTop.addEventListener('pointermove', ev => {
+    if (!drag) return;
+    const dy = drag.y - ev.clientY;
+    if (Math.abs(dy) > 4) drag.moved = true;
+    setHeight(Math.min(snaps[2], Math.max(snaps[0], drag.h + dy)));
+  });
+  function endDrag(ev) {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (!d.moved) return snapTo(snapIdx === 2 ? 1 : 2);                    // simple tap : ouvre / referme
+    const v = (d.y - ev.clientY) / Math.max(1, performance.now() - d.t);    // px/ms, > 0 = vers le haut
+    const start = nearest(d.h);
+    snapTo(Math.abs(v) > 0.5 ? Math.min(2, Math.max(0, start + (v > 0 ? 1 : -1))) : nearest(panel.offsetHeight));
+  }
+  sheetTop.addEventListener('pointerup', endDrag);
+  sheetTop.addEventListener('pointercancel', endDrag);
+  addEventListener('resize', layoutSheet);
+  mq.addEventListener('change', layoutSheet);
 
   /* ========= Choix d'un point sur la carte ========= */
   map.on('click', e => {
@@ -306,5 +344,5 @@
   }
   addEventListener('hashchange', openFromHash);
 
-  renderChips(); render(); openFromHash();
+  renderChips(); render(); layoutSheet(); openFromHash();
 })();
