@@ -108,7 +108,7 @@ dialog::backdrop{background:rgba(31,43,35,.45)}
 
 .toast{position:fixed;z-index:2000;left:50%;bottom:24px;transform:translate(-50%,20px);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;opacity:0;pointer-events:none;transition:.25s;max-width:calc(100% - 24px);text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
-.demo{position:fixed;z-index:400;left:50%;transform:translateX(-50%);bottom:8px;font-size:11px;background:var(--white);border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--ink-soft)}
+.demo-unused{position:fixed;z-index:400;left:50%;transform:translateX(-50%);bottom:8px;font-size:11px;background:var(--white);border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--ink-soft)}
 .sheet-toggle{display:none}
 
 /* Couleurs par catégorie (évite les styles inline, compatible CSP stricte) */
@@ -138,3 +138,56 @@ dialog::backdrop{background:rgba(31,43,35,.45)}
 
 .btn.on-dark{color:#fff;border-color:#ffffff66}
 .pick-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+
+/* ===== v2 : ruban de jours, favoris, icônes, pulsation ===== */
+.ico{width:16px;height:16px;flex:none;vertical-align:-3px}
+.panel-head h2{margin:0;display:block}
+.head-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px}
+.head-btns{display:flex;gap:6px}
+.sub{margin:2px 0 0;font-size:13px;color:var(--ink-soft)}
+.strip{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:10px}
+.day{border:1px solid var(--line);background:transparent;border-radius:12px;padding:6px 0 5px;display:flex;flex-direction:column;align-items:center;gap:1px;min-width:0}
+.day span{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+.day b{font-family:var(--serif);font-size:17px;line-height:1.1}
+.day .dots{height:6px;display:flex;gap:2px;align-items:center}
+.day .dots u{width:5px;height:5px;border-radius:50%;background:var(--clay);display:block}
+.day.today{border-color:var(--green)}
+.day[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#fff}
+.day[aria-pressed="true"] span{color:#ffffffcc}
+.day[aria-pressed="true"] .dots u{background:#fff}
+.day:hover{background:var(--paper-2)}
+.day[aria-pressed="true"]:hover{background:var(--green)}
+.chip.tog{--c:var(--clay)}
+.chip.tog i{display:none}
+.chip.tog[aria-pressed="true"]{background:var(--clay);border-color:var(--clay)}
+.sep{width:1px;background:var(--line);margin:2px 2px}
+.evt .fav{color:var(--clay);margin-left:4px}
+.evt h3{display:flex;align-items:center;gap:2px}
+.free-tag{margin-left:auto;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--moss);border:1px solid var(--moss);border-radius:999px;padding:1px 8px}
+.tag-row{display:flex;align-items:center;gap:10px;padding-right:36px}
+.meta span{display:flex;gap:8px;align-items:flex-start}
+.meta .ico{margin-top:1px}
+.card-actions .btn.on{background:var(--clay);border-color:var(--clay);color:#fff}
+.checks{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:12px}
+.check{display:flex;gap:8px;align-items:center;font-size:14px}
+.check input{width:auto}
+/* Fiche à droite de l'écran sur ordinateur */
+.card{left:auto;right:14px;top:84px;bottom:auto;max-height:calc(100% - 98px);overflow:auto}
+body.has-card .panel{bottom:14px;max-height:none}
+/* Pulsation : événements d'aujourd'hui */
+.pin{position:relative}
+.pin i.pulse{position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;border:2px solid var(--c);animation:pulse 1.8s ease-out infinite;pointer-events:none}
+@keyframes pulse{0%{transform:scale(.8);opacity:.9}100%{transform:scale(2.2);opacity:0}}
+@media (prefers-reduced-motion:reduce){.pin i.pulse{animation:none;opacity:.5}}
+.leaflet-tooltip.walk-tip{background:var(--white);border:1px solid var(--line);color:var(--ink);font:700 12px var(--sans);border-radius:999px;padding:3px 10px;box-shadow:var(--shadow)}
+.leaflet-tooltip.walk-tip::before{display:none}
+.leaflet-tooltip.centre-tip{background:var(--green);border:0;color:#fff;font:700 11px var(--sans);border-radius:999px;padding:2px 8px}
+.leaflet-tooltip.centre-tip::before{display:none}
+@media (max-width:760px){
+  .card{left:10px;right:10px;top:auto;bottom:10px;width:auto;max-height:60vh}
+  .panel.collapsed .strip,.panel.collapsed .sub{display:none}
+  .panel.collapsed .head-row{margin-bottom:0}
+  .day{padding:5px 0 4px}
+}
+.evt-body{flex:1;min-width:0}
+.tag-row .free-tag{margin-left:0}

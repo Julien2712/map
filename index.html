@@ -32,12 +32,19 @@
     <div><b>Pithiviers</b><small>Agenda des sorties · 45300</small></div>
   </div>
   <button class="btn primary" id="btnAdd" type="button"><span aria-hidden="true">＋</span><span class="lbl">Proposer un événement</span></button>
-  <button class="btn icon" id="btnAdmin" type="button" aria-label="Espace modération" title="Espace modération">🔒</button>
+  <button class="btn icon" id="btnAdmin" type="button" aria-label="Espace modération" title="Espace modération"><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="2"/><path d="M7 9V6.500a3 3 0 016 0V9"/></svg></button>
 </header>
 
 <aside class="float panel" id="panel" aria-label="Liste des événements">
   <div class="panel-head">
-    <h2>À venir <button class="btn small sheet-toggle" id="sheetToggle" type="button" aria-expanded="false">Liste</button></h2>
+    <div class="head-row">
+      <div><h2>À venir</h2><p class="sub" id="count"></p></div>
+      <div class="head-btns">
+        <button class="btn small" id="btnSurprise" type="button">Surprends-moi</button>
+        <button class="btn small sheet-toggle" id="sheetToggle" type="button" aria-expanded="false">Liste</button>
+      </div>
+    </div>
+    <div class="strip" id="strip" role="group" aria-label="Choisir un jour"></div>
     <input class="search" id="search" type="search" placeholder="Rechercher un événement, un lieu…" aria-label="Rechercher" maxlength="60" autocomplete="off">
     <div class="chips" id="chips" role="group" aria-label="Filtrer par catégorie"></div>
   </div>
@@ -51,7 +58,6 @@
   <button class="btn small ghost on-dark" id="cancelPick" type="button">Annuler</button>
 </div>
 
-<div class="demo">Démo · données d'exemple</div>
 <div class="toast" id="toast" role="status"></div>
 
 <!-- Proposer un événement -->
@@ -65,10 +71,15 @@
       <div class="field"><label for="fPlace">Lieu</label><input id="fPlace" name="place" maxlength="80" placeholder="Place du Martroi…" required></div>
     </div>
     <div class="row">
-      <div class="field"><label for="fDate">Date</label><input id="fDate" name="date" type="date" required></div>
+      <div class="field"><label for="fDate">Date (ou 1re date)</label><input id="fDate" name="date" type="date" required></div>
       <div class="field"><label for="fTime">Heure (facultatif)</label><input id="fTime" name="time" type="time"></div>
     </div>
+    <div class="field"><label for="fOrg">Organisateur (facultatif)</label><input id="fOrg" name="org" maxlength="60" placeholder="Association, mairie…"></div>
     <div class="field"><label for="fDesc">Description</label><textarea id="fDesc" name="desc" maxlength="500"></textarea></div>
+    <div class="checks">
+      <label class="check"><input type="checkbox" name="free"> Entrée gratuite</label>
+      <label class="check"><input type="checkbox" name="recur"> Se répète chaque semaine</label>
+    </div>
     <div class="field">
       <label>Position sur la carte</label>
       <div class="pick-row">
@@ -122,6 +133,7 @@
 <script src="assets/js/seed.js"></script>
 <script src="assets/js/store.js"></script>
 <script src="assets/js/auth.js"></script>
+<script src="assets/js/ics.js"></script>
 <script src="assets/js/app.js"></script>
 </body>
 </html>

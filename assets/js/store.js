@@ -15,6 +15,9 @@ Pith.store = (() => {
       date: /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? o.date : '',
       time: /^\d{2}:\d{2}$/.test(o.time) ? o.time : '',
       place: str(o.place, 80),
+      org: str(o.org, 60),
+      free: o.free === true,
+      recur: o.recur === 'weekly' ? 'weekly' : '',
       desc: str(o.desc, 500),
       lat: Number(o.lat),
       lng: Number(o.lng),
@@ -37,5 +40,24 @@ Pith.store = (() => {
     utils.safeSet(localStorage, config.STORE_KEY, JSON.stringify(events));
   }
 
-  return { clean, load, save };
+  /* Date effective : pour un événement hebdomadaire, la prochaine occurrence à partir d'aujourd'hui. */
+  function when(e) {
+    const t = utils.todayISO();
+    if (e.recur !== 'weekly' || e.date >= t) return e.date;
+    const base = new Date(e.date + 'T12:00:00'), now = new Date(t + 'T12:00:00');
+    base.setDate(base.getDate() + Math.ceil(Math.round((now - base) / 864e5) / 7) * 7);
+    return utils.iso(base);
+  }
+
+  /* Favoris : propres à chaque visiteur, gardés dans son navigateur. */
+  const FAV_KEY = 'pith_favs_v1';
+  function loadFavs() {
+    try {
+      const a = JSON.parse(utils.safeGet(localStorage, FAV_KEY) || '[]');
+      return new Set(Array.isArray(a) ? a.filter(x => typeof x === 'string' && x.length <= 40) : []);
+    } catch { return new Set(); }
+  }
+  const saveFavs = set => utils.safeSet(localStorage, FAV_KEY, JSON.stringify([...set]));
+
+  return { clean, load, save, when, loadFavs, saveFavs };
 })();

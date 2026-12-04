@@ -12,6 +12,13 @@ Pith.utils = (() => {
   const safeSet = (s, k, v) => { try { s.setItem(k, v); } catch { /* stockage indisponible */ } };
   const safeDel = (s, k) => { try { s.removeItem(k); } catch { /* idem */ } };
 
+  /* Distance en mètres entre deux points [lat, lng] (formule de haversine). */
+  function distance(a, b) {
+    const r = Math.PI / 180, dLat = (b[0] - a[0]) * r, dLng = (b[1] - a[1]) * r;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLng / 2) ** 2;
+    return 2 * 6371000 * Math.asin(Math.sqrt(h));
+  }
+
   async function sha256(text) {
     if (!(window.crypto && crypto.subtle)) throw new Error('crypto indisponible');
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -24,5 +31,5 @@ Pith.utils = (() => {
     clearTimeout(timer); timer = setTimeout(() => t.classList.remove('show'), 3500);
   }
 
-  return { $, iso, addDays, todayISO, esc, uid, fmtDate, safeGet, safeSet, safeDel, sha256, toast };
+  return { $, iso, addDays, todayISO, esc, uid, fmtDate, safeGet, safeSet, safeDel, distance, sha256, toast };
 })();

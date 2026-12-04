@@ -11,7 +11,8 @@ window.Pith = {
     MAX_FAILS: 5,
     LOCK_MS: 5 * 60 * 1000,
     SESSION_MS: 30 * 60 * 1000,
-    POST_GAP_MS: 30 * 1000
+    POST_GAP_MS: 30 * 1000,
+    WALK_M_PER_MIN: 80                                           // ~ 4,8 km/h
   },
   cats: {
     culture: { label: 'Culture' },

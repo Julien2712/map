@@ -3,6 +3,13 @@
 Site d'agenda collaboratif pour Pithiviers (45300) : carte OpenStreetMap, événements par catégorie,
 proposition d'événements et modération.
 
+## Fonctions
+
+- Ruban des 7 prochains jours (point = il se passe quelque chose), filtres catégorie / gratuit / favoris, recherche
+- Temps de marche depuis le centre-ville, avec trait pointillé sur la carte
+- Pulsation des événements du jour, événements qui se répètent chaque semaine (marchés…)
+- « Ajouter à mon agenda » (fichier .ics), lien direct vers un événement, favoris, « Surprends-moi »
+
 > **État : prototype (façade).** Les données sont stockées dans le navigateur (`localStorage`) et la
 > modération n'est pas réellement sécurisée. Voir [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -30,6 +37,7 @@ La connexion modération demande HTTPS ou localhost. Mot de passe de démo : `pi
 │       ├── seed.js       Événements d'exemple
 │       ├── store.js      Couche de données (localStorage → future base)
 │       ├── auth.js       Connexion modération (façade)
+│       ├── ics.js        Export vers le calendrier (.ics)
 │       └── app.js        Carte, liste, fiche, formulaire, modération
 └── docs/ROADMAP.md       Prochaines étapes (base de données, vraie sécurité)
 ```
