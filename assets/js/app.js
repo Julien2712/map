@@ -290,6 +290,7 @@
   function startPick() { picking = true; document.body.classList.add('picking'); $('#dlgForm').close(); }
   function endPick() { picking = false; document.body.classList.remove('picking'); showPicked(); $('#dlgForm').showModal(); }
   $('#pickBtn').addEventListener('click', startPick);
+  $('#dlgForm').addEventListener('close', () => { if (!picking) { pickedLatLng = null; showPicked(); } });   // fermé sans envoyer : on retire le repère
   $('#cancelPick').addEventListener('click', endPick);
   $('#gpsBtn').addEventListener('click', () => locate(ll => { pickedLatLng = ll; showPicked(); map.setView(ll, 18); }));
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && picking) endPick(); });
@@ -340,7 +341,7 @@
     } catch (e) { msg = 'Signalement publié, mais la photo n’a pas pu être envoyée : ' + (e.message || 'erreur'); }
     toast(msg); select(r.id);
   }
-  const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); clearPhoto(); };
+  const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); clearPhoto(); pickedLatLng = null; showPicked(); };
 
   $('#form').addEventListener('submit', ev => {
     ev.preventDefault();
