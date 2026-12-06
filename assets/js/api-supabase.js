@@ -144,16 +144,16 @@ Pith.backends.supabase = (() => {
     async signUp({ email, password, displayName }) {
       const meta = { display_name: displayName || '', accepted_terms: 'true', terms_version: config.TERMS_VERSION };
       if (cur.anonymous && cur.id) {                                      // on garde la session : ses signalements suivent
-        check(await sb.auth.updateUser({ email, password, data: meta }), 'Création du compte impossible.');
+        check(await sb.auth.updateUser({ email, password, data: meta }, { emailRedirectTo: location.origin + location.pathname + '?confirmed=1' }), 'Création du compte impossible.');
       } else {
         const captchaToken = await Pith.captcha.token();
-        check(await sb.auth.signUp({ email, password, options: { data: meta, emailRedirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) } }), 'Création du compte impossible.');
+        check(await sb.auth.signUp({ email, password, options: { data: meta, emailRedirectTo: location.origin + location.pathname + '?confirmed=1', ...(captchaToken ? { captchaToken } : {}) } }), 'Création du compte impossible.');
       }
       return { needsConfirmation: true };
     },
     async signIn({ email, password }) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.signInWithPassword({ email, password, ...(captchaToken ? { options: { captchaToken } } : {}) })); await refreshUser(); },
     async signOut() { await sb.auth.signOut(); await refreshUser(); },
-    async resetPassword(email) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) }), 'Envoi impossible.'); },
+    async resetPassword(email) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname + '?type=recovery', ...(captchaToken ? { captchaToken } : {}) }), 'Envoi impossible.'); },
     async updatePassword(pw) { check(await sb.auth.updateUser({ password: pw }), 'Changement impossible.'); },
     async exportData() { if (ghost()) return { info: 'Aucune donnée : ce navigateur n’a encore ni session, ni signalement, ni avis.' }; return check(await sb.rpc('export_my_data'), 'Export impossible.'); },
     async deleteAccount(withReports) {

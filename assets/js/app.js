@@ -581,7 +581,24 @@
   }
   addEventListener('hashchange', openFromHash);
 
+  /* ========= Retour du lien reçu par e-mail : on dit clairement si c'est confirmé ========= */
+  const back = (() => {
+    const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
+    return { confirmed: q.get('confirmed') === '1', recovery: q.get('type') === 'recovery', error: q.get('error_code') || h.get('error_code') || q.get('error') || h.get('error') || '' };
+  })();
+  function showVerify() {
+    if (!back.error && !back.confirmed) return;
+    const ok = !back.error;
+    $('#verIco').className = 'verify-ico ' + (ok ? 'ok' : 'ko'); $('#verIco').textContent = ok ? '✓' : '!';
+    $('#verTitle').textContent = ok ? 'Adresse e-mail confirmée' : 'Lien invalide ou expiré';
+    $('#verText').textContent = ok
+      ? (user.id && !user.anonymous ? `Merci ! Ton compte (${user.email || ''}) est actif et tu es connecté. Tes signalements et tes avis sont conservés.` : 'Merci ! Ton compte est actif. Connecte-toi avec ton e-mail et ton mot de passe.')
+      : 'Ce lien a expiré ou a déjà été utilisé. Si ton compte existe déjà, connecte-toi ; sinon, recrée-le depuis le bouton compte.';
+    if (!$('#dlgHelp').open) $('#dlgVerify').showModal();
+  }
+  const cleanUrl = () => { if (back.confirmed || back.recovery || back.error || /[?&]code=/.test(location.search)) { try { history.replaceState(null, '', location.pathname); } catch { /* file:// */ } } };
+
   /* ========= Démarrage ========= */
   renderChips(); render(); layoutSheet();
-  api.init().then(loadAll).then(openFromHash).catch(e => toast(e && e.message ? e.message : 'Connexion au serveur impossible.'));
+  api.init().then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).catch(e => toast(e && e.message ? e.message : 'Connexion au serveur impossible.'));
 })();

@@ -323,3 +323,9 @@ progress.bar.sevbar-1{color:var(--moss)}progress.bar.sevbar-2{color:#c28a1e}prog
 .photo-pending{position:absolute;left:8px;right:8px;bottom:8px;background:rgba(31,43,35,.85);color:#fff;font-size:12px;line-height:1.3;padding:6px 9px;border-radius:8px}
 .photo-item img{width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none}
 .photo-item>div:nth-child(2){flex:1}
+.verify-ico{width:64px;height:64px;border-radius:50%;margin:4px auto 14px;display:grid;place-items:center;font:700 34px/1 var(--serif);color:#fff}
+.verify-ico.ok{background:var(--green)}
+.verify-ico.ko{background:var(--clay)}
+.verify h2{margin-bottom:6px}
+.verify p{text-align:center}
+.verify .actions{justify-content:center;margin-top:18px}
