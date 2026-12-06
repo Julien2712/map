@@ -11,9 +11,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://ipimmvqrzcrenptanoks.supabase.co; font-src 'self'; connect-src 'self' https://ipimmvqrzcrenptanoks.supabase.co; frame-src https://challenges.cloudflare.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 
-<meta name="theme-color" content="#2f4a3a">
-<link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
-<link rel="alternate icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+<meta name="theme-color" id="metaTheme" content="#2f4a3a" media="(prefers-color-scheme: light)">
+<meta name="theme-color" id="metaThemeDark" content="#121815" media="(prefers-color-scheme: dark)">
+<script src="assets/js/theme.js"></script>
+<link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg?v=4">
+<link rel="alternate icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png?v=4">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
@@ -26,7 +28,8 @@
 
 <header class="float topbar">
   <div class="brand">
-    <img class="logo" src="assets/img/logo.svg" width="44" height="44" alt="">
+    <img class="logo logo-light" src="assets/img/logo.svg?v=4" width="44" height="44" alt="">
+    <img class="logo logo-dark" src="assets/img/logo-dark.svg?v=4" width="44" height="44" alt="">
     <div><b>Pithiviers</b><small>Signalements de la ville · 45300</small></div>
   </div>
   <button class="btn primary" id="btnAdd" type="button"><span aria-hidden="true">＋</span><span class="lbl">Signaler un problème</span></button>
@@ -163,9 +166,28 @@
       <div class="actions left">
         <button class="btn" type="button" id="btnMine">Voir mes signalements</button>
         <button class="btn" type="button" id="btnAdminFromAcc" hidden>Administration</button>
-        <button class="btn" type="button" id="btnLogout">Se déconnecter</button>
+      </div>
+      <div class="actions left">
+        <button class="btn" type="button" id="btnChangeEmail">Changer mon e-mail</button>
+        <button class="btn" type="button" id="btnChangePass">Changer mon mot de passe</button>
+      </div>
+      <form class="inline-form" id="emailForm" hidden novalidate>
+        <input id="ceEmail" type="email" autocomplete="email" maxlength="254" placeholder="Nouvelle adresse e-mail" aria-label="Nouvelle adresse e-mail">
+        <button class="btn primary" type="submit">Envoyer le lien</button>
+      </form>
+      <p class="hint">Chaque changement t'envoie un e-mail de confirmation : rien n'est modifié tant que tu n'as pas cliqué sur le lien.</p>
+      <div class="actions left">
+        <button class="btn danger" type="button" id="btnLogout">Se déconnecter</button>
       </div>
     </div>
+
+    <h3 class="sect">Apparence</h3>
+    <div class="seg" id="themeSeg" role="group" aria-label="Apparence">
+      <button type="button" data-theme-set="auto" aria-pressed="true">Automatique</button>
+      <button type="button" data-theme-set="light" aria-pressed="false">Clair</button>
+      <button type="button" data-theme-set="dark" aria-pressed="false">Sombre</button>
+    </div>
+    <p class="hint">« Automatique » suit le réglage clair ou sombre de ton appareil.</p>
 
     <div id="accData" hidden>
       <h3 class="sect">Mes données</h3>

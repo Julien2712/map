@@ -435,6 +435,36 @@
   });
   api.onAuthChange(ev => { if (ev === 'PASSWORD_RECOVERY') { $('#npErr').textContent = ''; $('#dlgNewPass').showModal(); } else loadAll().catch(() => {}); });
 
+  /* Changer d'e-mail ou de mot de passe : toujours confirmé par un e-mail */
+  $('#btnChangeEmail').addEventListener('click', () => { const f = $('#emailForm'); f.hidden = !f.hidden; if (!f.hidden) $('#ceEmail').focus(); });
+  $('#emailForm').addEventListener('submit', ev => {
+    ev.preventDefault(); const email = $('#ceEmail').value.trim(), err = $('#accErr'); err.textContent = '';
+    if (!EMAIL.test(email)) return void (err.textContent = 'Adresse e-mail invalide.');
+    if (email.toLowerCase() === String(user.email || '').toLowerCase()) return void (err.textContent = 'C’est déjà ton adresse actuelle.');
+    guarded(async () => {
+      const r = await api.changeEmail(email); $('#ceEmail').value = ''; $('#emailForm').hidden = true; await loadAll(); paintAccount();
+      toast(r && r.pending ? `E-mail de confirmation envoyé à ${email} (regarde aussi tes spams).` : 'Adresse e-mail modifiée.');
+    });
+  });
+  $('#btnChangePass').addEventListener('click', () => guarded(async () => {
+    await api.requestPasswordChange(); toast('Un e-mail vient d’être envoyé à ton adresse : clique sur le lien pour choisir un nouveau mot de passe.');
+  }));
+
+  /* Apparence : automatique (réglage du système), clair ou sombre */
+  const THEME = 'pith_theme';
+  function applyTheme(mode) {
+    const root = document.documentElement;
+    if (mode === 'light' || mode === 'dark') root.setAttribute('data-theme', mode); else root.removeAttribute('data-theme');
+    document.querySelectorAll('#themeSeg [data-theme-set]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themeSet === (mode === 'light' || mode === 'dark' ? mode : 'auto'))));
+    const dark = mode === 'dark' || (mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+    ['#metaTheme', '#metaThemeDark'].forEach(id => { const m = $(id); if (m) { m.content = dark ? '#121815' : '#2f4a3a'; m.media = mode === 'light' || mode === 'dark' ? 'all' : (id === '#metaTheme' ? '(prefers-color-scheme: light)' : '(prefers-color-scheme: dark)'); } });
+  }
+  $('#themeSeg').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-theme-set]'); if (!b) return;
+    const mode = b.dataset.themeSet; mode === 'auto' ? utils.safeDel(localStorage, THEME) : utils.safeSet(localStorage, THEME, mode); applyTheme(mode);
+  });
+  applyTheme(utils.safeGet(localStorage, THEME));
+
   /* Droits RGPD : export et effacement */
   $('#btnExport').addEventListener('click', () => guarded(async () => {
     const data = await api.exportData();
@@ -584,14 +614,17 @@
   /* ========= Retour du lien reçu par e-mail : on dit clairement si c'est confirmé ========= */
   const back = (() => {
     const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
-    return { confirmed: q.get('confirmed') === '1', recovery: q.get('type') === 'recovery', error: q.get('error_code') || h.get('error_code') || q.get('error') || h.get('error') || '' };
+    return { confirmed: q.get('confirmed') || '', recovery: q.get('type') === 'recovery', error: q.get('error_code') || h.get('error_code') || q.get('error') || h.get('error') || '' };
   })();
   function showVerify() {
     if (!back.error && !back.confirmed) return;
     const ok = !back.error;
     $('#verIco').className = 'verify-ico ' + (ok ? 'ok' : 'ko'); $('#verIco').textContent = ok ? '✓' : '!';
-    $('#verTitle').textContent = ok ? 'Adresse e-mail confirmée' : 'Lien invalide ou expiré';
-    $('#verText').textContent = ok
+    const change = back.confirmed === 'change';
+    $('#verTitle').textContent = !ok ? 'Lien invalide ou expiré' : (change ? 'Confirmation enregistrée' : 'Adresse e-mail confirmée');
+    $('#verText').textContent = ok && change
+      ? 'Merci ! Si tu as aussi reçu un e-mail sur ton ancienne adresse, clique sur son lien pour finaliser le changement.'
+      : ok
       ? (user.id && !user.anonymous ? `Merci ! Ton compte (${user.email || ''}) est actif et tu es connecté. Tes signalements et tes avis sont conservés.` : 'Merci ! Ton compte est actif. Connecte-toi avec ton e-mail et ton mot de passe.')
       : 'Ce lien a expiré ou a déjà été utilisé. Si ton compte existe déjà, connecte-toi ; sinon, recrée-le depuis le bouton compte.';
     if (!$('#dlgHelp').open) $('#dlgVerify').showModal();

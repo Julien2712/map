@@ -154,6 +154,13 @@ Pith.backends.supabase = (() => {
     async signIn({ email, password }) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.signInWithPassword({ email, password, ...(captchaToken ? { options: { captchaToken } } : {}) })); await refreshUser(); },
     async signOut() { await sb.auth.signOut(); await refreshUser(); },
     async resetPassword(email) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname + '?type=recovery', ...(captchaToken ? { captchaToken } : {}) }), 'Envoi impossible.'); },
+    /* Changement de mot de passe : on réutilise le lien « mot de passe oublié » envoyé à l'adresse du compte (confirmation par e-mail à chaque fois). */
+    async requestPasswordChange() { if (!cur.email) throw new Error('Connecte-toi d’abord.'); return this.resetPassword(cur.email); },
+    async changeEmail(email) {
+      if (ghost() || cur.anonymous) throw new Error('Connecte-toi d’abord.');
+      check(await sb.auth.updateUser({ email }, { emailRedirectTo: location.origin + location.pathname + '?confirmed=change' }), 'Changement impossible.');
+      return { pending: true };
+    },
     async updatePassword(pw) { check(await sb.auth.updateUser({ password: pw }), 'Changement impossible.'); },
     async exportData() { if (ghost()) return { info: 'Aucune donnée : ce navigateur n’a encore ni session, ni signalement, ni avis.' }; return check(await sb.rpc('export_my_data'), 'Export impossible.'); },
     async deleteAccount(withReports) {

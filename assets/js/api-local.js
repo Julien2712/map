@@ -108,6 +108,8 @@ Pith.backends.local = (() => {
     async signIn({ email }) { db.me = { id: db.me.id, anonymous: false, email, role: email === 'admin@local.test' ? 'admin' : 'user', name: null }; save(); emit('SIGNED_IN'); },
     async signOut() { db.me = { id: utils.uid(), anonymous: true, email: null, role: null, name: null }; save(); emit('SIGNED_OUT'); },
     async resetPassword() {}, async updatePassword() {},
+    async requestPasswordChange() {},
+    async changeEmail(email) { if (db.me.anonymous) throw new Error('Connecte-toi d’abord.'); db.me.email = email; save(); emit('USER_UPDATED'); return { pending: false }; },
     async exportData() { return { mode: 'local', reports: db.reports.filter(r => db.owners[r.id] === me().id) }; },
     async deleteAccount(withReports) {
       if (withReports) db.reports = db.reports.filter(r => db.owners[r.id] !== me().id);
