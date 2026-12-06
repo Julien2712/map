@@ -10,7 +10,7 @@ window.Pith = {
     /* Supabase : l'URL et la clé « publishable » sont publiques par conception, la sécurité repose sur
        les règles RLS de la base (voir supabase/migrations). Ne JAMAIS mettre de clé « service_role » ici.
        Laisse vide pour utiliser le mode local de développement (données dans le navigateur). */
-    SUPABASE_URL: '',
+    SUPABASE_URL: 'https://ipimmvqrzcrenptanoks.supabase.co',
     SUPABASE_KEY: '',
 
     /* Cloudflare Turnstile (anti-robot) : clé de SITE, publique. Laisse vide pour désactiver. */
