@@ -572,6 +572,32 @@
     d.addEventListener('click', ev => { if (ev.target === d || ev.target.closest('[data-close]')) d.close(); });
   });
 
+  /* ========= Pages légales en fenêtre par-dessus le site ========= */
+  const LEGAL_OK = /^legal\/(mentions-legales|confidentialite|cgu|cookies)\.html$/;
+  const legalCache = {};
+  document.addEventListener('click', async ev => {
+    const a = ev.target.closest && ev.target.closest('a[href^="legal/"]');
+    if (!a || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return;
+    const href = a.getAttribute('href');
+    if (!LEGAL_OK.test(href)) return;
+    ev.preventDefault();
+    try {
+      if (!legalCache[href]) {
+        const r = await fetch(href, { credentials: 'omit' });
+        if (!r.ok) throw new Error('http');
+        const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+        const main = doc.querySelector('main.legal'); if (!main) throw new Error('nomain');
+        main.querySelectorAll('.back').forEach(n => n.remove());
+        legalCache[href] = main;
+      }
+      const body = $('#legalBody');
+      body.replaceChildren(document.importNode(legalCache[href], true));
+      const dlg = $('#dlgLegal');
+      if (!dlg.open) dlg.showModal();
+      body.scrollTop = 0;
+    } catch (e) { console.warn('legal', e); location.href = href; }
+  });
+
   /* ========= Aide en 3 écrans (au premier lancement, puis via le bouton « ? ») ========= */
   const meter = l => `<div class="meter l${l}"><i class="on"></i><i${l >= 2 ? ' class="on"' : ''}></i><i${l >= 3 ? ' class="on"' : ''}></i></div>`;
   const HELP = [

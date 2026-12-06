@@ -374,3 +374,10 @@ progress.bar.sevbar-1{color:var(--moss)}progress.bar.sevbar-2{color:#c28a1e}prog
 .seg button[aria-pressed="true"]{background:var(--btn);border-color:var(--btn);color:#fff}
 .inline-form{display:flex;gap:8px;margin:10px 0 0;flex-wrap:wrap}
 .inline-form input{flex:1;min-width:180px}
+
+.dlg-legal{width:min(760px,calc(100% - 24px));height:min(86vh,calc(100% - 24px));overflow:hidden;position:fixed}
+.dlg-legal[open]{display:flex;flex-direction:column}
+.legal-x{position:absolute;top:10px;right:12px;z-index:2;width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--white);color:var(--ink);font-size:1.4rem;line-height:1;cursor:pointer}
+.legal-body{overflow:auto;flex:1;padding:6px 22px 28px;overscroll-behavior:contain}
+.legal-body .legal{padding:18px 0 0;margin:0;max-width:none}
+.legal-body .legal h1{font-size:1.6rem;padding-right:40px}
