@@ -388,6 +388,7 @@
       $('#accInfo').textContent = `Connecté : ${user.email || ''}${user.role === 'admin' ? ' · administrateur' : ''}`;
       $('#btnAdminFromAcc').hidden = !isAdmin();
     }
+    $('#accData').hidden = !user.id;                                       // rien à exporter ni effacer tant qu'aucune session n'existe
     $('#btnDeleteMe').textContent = user.anonymous ? 'Effacer mes données de visiteur' : 'Supprimer mon compte';
   }
   function setTab(login) {
