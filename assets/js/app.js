@@ -7,6 +7,7 @@
 
   let reports = [], myIds = new Set(), myVotes = new Map(), myFlags = new Set(), user = { id: '', anonymous: true, email: null, role: null };
   let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, openedAt = 0, editingId = null, pending = null, busy = false;
+  let photoBlob = null, photoObjUrl = '', photoRemoved = false, photoBusy = false;
   const filter = { cats: new Set(), sev: null, mine: false, resolved: false, q: '' };
   const isAdmin = () => user.role === 'admin';
 
@@ -89,13 +90,31 @@
       : '<div class="empty">Aucun signalement ne correspond.<br>Un problème près de chez toi ? Signale-le !</div>';
   }
 
+  /* Regroupement des pastilles proches quand on est dézoomé (grille de 46 px) ; la fiche ouverte reste toujours visible. */
+  const clusterIcon = (n, sev) => L.divIcon({ className: `cluster sev-${sev}`, html: `<span>${n}</span>`, iconSize: [40, 40], iconAnchor: [20, 20] });
   function renderMarkers() {
     layer.clearLayers();
-    visible().forEach(r => {
-      L.marker([r.lat, r.lng], { icon: pinIcon(r, r.id === selectedId), title: r.title, keyboard: true })
-        .on('click', e => { if (picking) { pickedLatLng = e.latlng; endPick(); } else select(r.id, false); }).addTo(layer);
+    const list = visible(), z = map.getZoom(), cells = new Map(), single = [];
+    list.forEach(r => {
+      if (z >= 17 || r.id === selectedId) return single.push(r);
+      const p = map.project([r.lat, r.lng], z), k = Math.floor(p.x / 46) + ':' + Math.floor(p.y / 46);
+      (cells.get(k) || cells.set(k, []).get(k)).push(r);
     });
+    cells.forEach(g => g.length === 1 ? single.push(g[0]) : addCluster(g));
+    single.forEach(r => L.marker([r.lat, r.lng], { icon: pinIcon(r, r.id === selectedId), title: r.title, keyboard: true })
+      .on('click', e => { if (picking) { pickedLatLng = e.latlng; endPick(); } else select(r.id, false); }).addTo(layer));
   }
+  function addCluster(g) {
+    const lat = g.reduce((a, r) => a + r.lat, 0) / g.length, lng = g.reduce((a, r) => a + r.lng, 0) / g.length;
+    const sev = Math.max(...g.map(r => r.status === 'open' ? r.severity : 1));
+    L.marker([lat, lng], { icon: clusterIcon(g.length, sev), title: `${g.length} signalements`, keyboard: true })
+      .on('click', () => {
+        if (picking) { pickedLatLng = L.latLng(lat, lng); return endPick(); }
+        const b = L.latLngBounds(g.map(r => [r.lat, r.lng]));
+        b.getNorthEast().equals(b.getSouthWest()) ? map.flyTo([lat, lng], Math.min(19, map.getZoom() + 2)) : map.flyToBounds(b, { maxZoom: 18, padding: [70, 70], duration: .5 });
+      }).addTo(layer);
+  }
+  map.on('zoomend', renderMarkers);
 
   function renderCard() {
     const r = reports.find(x => x.id === selectedId && !x.hidden);
@@ -115,6 +134,7 @@
         <span>${ico.cal}<span>Signalé ${esc(ago(r.createdAt))}</span></span>
       </div>
       ${state}
+      ${r.photoUrl ? `<div class="photo-wrap"><img class="photo" src="${esc(r.photoUrl)}" alt="Photo du problème signalé" loading="lazy" referrerpolicy="no-referrer">${r.photoApproved ? '' : '<span class="photo-pending">Photo en attente de validation (visible par toi seulement)</span>'}</div>` : ''}
       <div class="trust">
         <div class="trust-head"><span>Indice de confiance</span><b>${esc(r.status === 'resolved' ? 'Réparé ?' : conf.label)}</b></div>
         <div class="meter l${conf.level}${r.status === 'resolved' ? ' resolved' : ''}"><i class="on"></i><i${conf.level >= 2 ? ' class="on"' : ''}></i><i${conf.level >= 3 ? ' class="on"' : ''}></i></div>
@@ -285,21 +305,48 @@
       $('#fTitle').value = r.title; $('#fCat').value = r.category; $('#fSev').value = String(r.severity);
       $('#fPlace').value = r.place; $('#fDesc').value = r.description; pickedLatLng = L.latLng(r.lat, r.lng);
     } else pickedLatLng = null;
+    clearPhoto(); photoRemoved = false;
+    if (r && r.photoUrl) { $('#photoPrev').src = r.photoUrl; $('#photoPrev').hidden = false; $('#photoDel').hidden = false; }
     showPicked(); openedAt = Date.now(); $('#dlgForm').showModal(); $('#fTitle').focus();
   }
   $('#btnAdd').addEventListener('click', () => openForm(null));
 
-  async function persist(data) {
-    if (editingId) { const r = await api.updateReport(editingId, data); replace(r); closeAll(); toast('Modifications enregistrées.'); select(r.id); return; }
-    const r = await api.createReport(data);
-    replace(r); myIds.add(r.id); myVotes.set(r.id, 1); closeAll(); toast('Merci ! Ton signalement est en ligne.'); select(r.id);
+  function clearPhoto() {
+    if (photoObjUrl) URL.revokeObjectURL(photoObjUrl);
+    photoBlob = null; photoObjUrl = ''; $('#fPhoto').value = '';
+    $('#photoPrev').hidden = true; $('#photoPrev').removeAttribute('src'); $('#photoDel').hidden = true;
   }
-  const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); };
+  $('#fPhoto').addEventListener('change', async ev => {
+    const f = ev.target.files && ev.target.files[0]; if (!f) return;
+    photoBusy = true; $('#formErr').textContent = '';
+    try {
+      const blob = await utils.compressImage(f);
+      clearPhoto(); photoBlob = blob; photoRemoved = false; photoObjUrl = URL.createObjectURL(blob);
+      $('#photoPrev').src = photoObjUrl; $('#photoPrev').hidden = false; $('#photoDel').hidden = false;
+    } catch (e) { clearPhoto(); $('#formErr').textContent = e.message; }
+    finally { photoBusy = false; }
+  });
+  $('#photoDel').addEventListener('click', () => { clearPhoto(); photoRemoved = !!editingId; });
+
+  async function persist(data) {
+    const blob = photoBlob, removed = editingId && photoRemoved, wasEdit = !!editingId;
+    let r = wasEdit ? await api.updateReport(editingId, data) : await api.createReport(data);
+    replace(r); if (!wasEdit) { myIds.add(r.id); myVotes.set(r.id, 1); }
+    closeAll();
+    let msg = wasEdit ? 'Modifications enregistrées.' : 'Merci ! Ton signalement est en ligne.';
+    try {                                                                          // la photo est envoyée après : un échec ne perd pas le signalement
+      if (blob) { r = await api.setPhoto(r.id, await api.uploadPhoto(blob)); replace(r); msg += ' La photo sera visible après validation.'; }
+      else if (removed) { r = await api.setPhoto(r.id, null); replace(r); }
+    } catch (e) { msg = 'Signalement publié, mais la photo n’a pas pu être envoyée : ' + (e.message || 'erreur'); }
+    toast(msg); select(r.id);
+  }
+  const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); clearPhoto(); };
 
   $('#form').addEventListener('submit', ev => {
     ev.preventDefault();
     const fd = new FormData(ev.target), err = $('#formErr'); err.textContent = '';
     if (fd.get('website')) return;                                                // piège anti-robots
+    if (photoBusy) { err.textContent = 'La photo est en cours de préparation…'; return; }
     if (!editingId && Date.now() - openedAt < 3000) { err.textContent = 'Un instant… réessaie dans quelques secondes.'; return; }
     const v = model.validate({
       title: fd.get('title'), category: fd.get('category'), severity: fd.get('severity'), place: fd.get('place'),
@@ -405,7 +452,43 @@
       : `<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}
       <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div></div>`;
 
+  /* Statistiques : calculées dans le navigateur de l'admin à partir des signalements qu'il peut voir. */
+  function renderStats() {
+    const all = reports, open = all.filter(r => r.status === 'open' && !r.hidden), done = all.filter(r => r.status === 'resolved');
+    const since = d => all.filter(r => Date.now() - new Date(r.createdAt).getTime() < d * 864e5).length;
+    const lags = done.map(r => (new Date(r.updatedAt) - new Date(r.createdAt)) / 864e5).filter(x => x >= 0 && isFinite(x));
+    const avg = lags.length ? (lags.reduce((a, b) => a + b, 0) / lags.length) : null;
+    const kpi = (n, l) => `<div class="kpi"><b>${esc(n)}</b><span>${esc(l)}</span></div>`;
+    const bars = (rows, max, cls) => rows.map(([l, n, c]) => `<div class="bar-row"><span>${esc(l)}</span><progress class="bar ${esc(c || cls || '')}" max="${Math.max(1, max)}" value="${n}"></progress><b>${n}</b></div>`).join('');
+    const byCat = Object.entries(cats).map(([k, c]) => [c.label, open.filter(r => r.category === k).length, 'cat-' + k]);
+    const bySev = Object.entries(severities).map(([k, v]) => [v.label, open.filter(r => r.severity === Number(k)).length, 'sevbar-' + Number(k)]);
+    const streets = new Map(); open.forEach(r => { const k = r.place.toLowerCase(); streets.set(k, (streets.get(k) || 0) + 1); });
+    const top = [...streets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l, n]) => [l, n, 'cat-autre']);
+    const best = open.slice().sort((a, b) => (b.up - b.down) - (a.up - a.down)).slice(0, 3);
+    $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, 'ouverts')}${kpi(done.length, 'réparés')}${kpi(all.filter(r => r.hidden).length, 'masqués')}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', 'délai moyen avant réparé')}</div>
+      <h4>Ouverts par type</h4>${bars(byCat, Math.max(...byCat.map(x => x[1])))}
+      <h4>Ouverts par gravité</h4>${bars(bySev, Math.max(...bySev.map(x => x[1])))}
+      <h4>Rues / lieux les plus touchés</h4>${top.length ? bars(top, top[0][1]) : '<span class="hint">Pas encore de données.</span>'}
+      <h4>Les plus confirmés</h4>${best.length ? best.map(r => `<div class="bar-row"><span>${esc(r.title)}</span><span class="hint">${esc(r.place)}</span><b>${r.up - r.down}</b></div>`).join('') : '<span class="hint">Pas encore de données.</span>'}`;
+  }
+  /* CSV : toutes les cellules sont entre guillemets et celles qui commencent par = + - @ sont neutralisées (injection de formules Excel). */
+  const csvCell = v => { let t = String(v ?? '').replace(/\r?\n/g, ' '); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  $('#btnCsv').addEventListener('click', () => {
+    const head = ['id', 'titre', 'type', 'gravite', 'lieu', 'description', 'latitude', 'longitude', 'avis_confirmes', 'avis_infirmes', 'abus', 'statut', 'masque', 'photo', 'cree_le'];
+    const rows = reports.map(r => [r.id, r.title, cats[r.category].label, severities[r.severity].label, r.place, r.description, r.lat, r.lng, r.up, r.down, r.flags, r.status === 'resolved' ? 'réparé' : 'ouvert', r.hidden ? 'oui' : 'non', r.photoUrl ? (r.photoApproved ? 'validée' : 'en attente') : 'non', r.createdAt]);
+    const csv = '\ufeff' + [head, ...rows].map(l => l.map(csvCell).join(';')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'signalements-pithiviers.csv'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
   async function renderAdmin() {
+    renderStats();
+    const pend = reports.filter(r => r.photoUrl && !r.photoApproved);
+    $('#admPhotoCount').textContent = pend.length ? `(${pend.length})` : '';
+    $('#adminPhotos').innerHTML = pend.length ? pend.map(r => `<div class="admin-item photo-item"><img src="${esc(r.photoUrl)}" alt="Photo à valider" loading="lazy" referrerpolicy="no-referrer">
+      <div><b>${esc(r.title)}</b><span class="meta2">${esc(r.place)}</span></div>
+      <div class="btns"><button class="btn small primary" type="button" data-ph="ok" data-id="${esc(r.id)}">Valider</button><button class="btn small danger" type="button" data-ph="no" data-id="${esc(r.id)}">Refuser</button></div></div>`).join('') : '<span class="hint">Aucune photo en attente.</span>';
     const flagged = reports.filter(r => r.hidden || r.flags > 0);
     $('#admFlagCount').textContent = flagged.length ? `(${flagged.length})` : '';
     $('#adminFlagged').innerHTML = flagged.length ? flagged.map(repRow).join('') : '<span class="hint">Rien à examiner.</span>';
@@ -426,6 +509,11 @@
   $('#btnAdminFromAcc').addEventListener('click', () => { $('#dlgAccount').close(); openAdmin(); });
 
   $('#dlgAdmin').addEventListener('click', ev => {
+    const ph = ev.target.closest('[data-ph]');
+    if (ph) {
+      const id = ph.dataset.id; if (!isUuid(id)) return;
+      return void guarded(async () => { replace(await api.adminPhotoDecision(id, ph.dataset.ph === 'ok')); render(); await renderAdmin(); toast(ph.dataset.ph === 'ok' ? 'Photo validée.' : 'Photo refusée et supprimée.'); });
+    }
     const a = ev.target.closest('[data-adm]'), du = ev.target.closest('[data-deluser]');
     if (!a && !du) return;
     guarded(async () => {
@@ -452,9 +540,37 @@
     d.addEventListener('click', ev => { if (ev.target === d || ev.target.closest('[data-close]')) d.close(); });
   });
 
-  const NOTICE = 'pith_notice_v1';
-  if (!utils.safeGet(localStorage, NOTICE)) $('#notice').hidden = false;
+  /* ========= Aide en 3 écrans (au premier lancement, puis via le bouton « ? ») ========= */
+  const meter = l => `<div class="meter l${l}"><i class="on"></i><i${l >= 2 ? ' class="on"' : ''}></i><i${l >= 3 ? ' class="on"' : ''}></i></div>`;
+  const HELP = [
+    { t: 'Signale en 20 secondes', html: `<div class="help-art steps3"><div><b>1</b><span>Place le point sur la carte</span></div><div><b>2</b><span>Dis ce qui est dégradé</span></div><div><b>3</b><span>Envoie, c’est en ligne</span></div></div>
+      <p>Pas besoin de compte, pas d’attente : ton signalement est visible tout de suite par tout le monde. Tu peux ajouter une photo : elle apparaît après un contrôle rapide par un administrateur.</p>` },
+    { t: 'Deux pouces pour confirmer', html: `<div class="help-art"><div class="votes demo"><span class="vote up" aria-hidden="true">${ico.up}<span>Toujours dégradé</span></span><span class="vote down" aria-hidden="true">${ico.down}<span>Réparé ou faux</span></span></div></div>
+      <p><b>Toujours dégradé</b> : tu as vu le problème, il est encore là.<br><b>Réparé ou faux</b> : c’est réglé, ou le signalement est une erreur.</p><p>Un seul avis par personne, que tu peux changer à tout moment. Si quelqu’un a déjà signalé le même problème, confirme-le au lieu d’en créer un deuxième.</p>` },
+    { t: 'L’indice de confiance', html: `<div class="help-art trusts"><div>${meter(1)}<span>À confirmer</span></div><div>${meter(2)}<span>Confirmé</span></div><div>${meter(3)}<span>Très fiable</span></div></div>
+      <p>La jauge se remplit quand les 👍 dépassent les 👎. Quand les 👎 l’emportent nettement, le signalement passe automatiquement en « réparé ».</p><p>Un contenu abusif signalé par plusieurs personnes est masqué.</p>` }
+  ];
+  let helpIdx = 0;
+  function paintHelp() {
+    const h = HELP[helpIdx];
+    $('#helpBody').innerHTML = `<h2 id="helpTitle">${esc(h.t)}</h2>${h.html}`;
+    $('#helpDots').innerHTML = HELP.map((_, i) => `<i${i === helpIdx ? ' class="on"' : ''}></i>`).join('');
+    $('#helpNext').textContent = helpIdx === HELP.length - 1 ? 'C’est parti' : 'Suivant';
+    $('#helpSkip').hidden = helpIdx === HELP.length - 1;
+  }
+  function openHelp() { helpIdx = 0; paintHelp(); if (!$('#dlgHelp').open) $('#dlgHelp').showModal(); }
+  $('#helpNext').addEventListener('click', () => { if (helpIdx < HELP.length - 1) { helpIdx++; paintHelp(); } else $('#dlgHelp').close(); });
+  $('#helpSkip').addEventListener('click', () => $('#dlgHelp').close());
+  $('#btnHelp').addEventListener('click', openHelp);
+
+  const NOTICE = 'pith_notice_v1', HELP_SEEN = 'pith_help_v1';
+  const showNotice = () => { if (!utils.safeGet(localStorage, NOTICE)) $('#notice').hidden = false; };
   $('#noticeOk').addEventListener('click', () => { utils.safeSet(localStorage, NOTICE, '1'); $('#notice').hidden = true; });
+  $('#dlgHelp').addEventListener('close', () => { utils.safeSet(localStorage, HELP_SEEN, '1'); showNotice(); });
+  if (!utils.safeGet(localStorage, HELP_SEEN)) openHelp(); else showNotice();
+
+  /* Installation sur l'écran d'accueil (PWA) */
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
 
   function openFromHash() {
     const m = /^#r=(.+)$/.exec(location.hash); if (!m) return;

@@ -40,7 +40,8 @@ Pith.backends.local = (() => {
   }
   const visible = r => !r.hidden || db.owners[r.id] === me().id || isAdmin();
   const dist = (a, b) => utils.distance([a.lat, a.lng], [b.lat, b.lng]);
-  const out = r => model.fromRow(r);
+  // Une photo n'est montrée que si elle est validée, ou si c'est celle de l'auteur / de l'admin.
+  const out = r => { const c = { ...r }; if (!(r.photo_approved || db.owners[r.id] === me().id || isAdmin())) delete c.photo; return model.fromRow(c); };
   const guard = ok => { if (!ok) throw new Error('Action non autorisée.'); };
 
   return {
@@ -54,6 +55,20 @@ Pith.backends.local = (() => {
     async myVotes() { const m = new Map(); for (const id in db.votes) if (db.votes[id][me().id]) m.set(id, db.votes[id][me().id]); return m; },
     async myFlags() { return new Set(Object.keys(db.flags).filter(id => (db.flags[id] || []).includes(me().id))); },
 
+    /* Mode local : la photo (déjà réduite par le navigateur) est gardée sous forme de data-URL. */
+    async uploadPhoto(blob) {
+      return new Promise((ok, ko) => { const f = new FileReader(); f.onload = () => ok(String(f.result)); f.onerror = () => ko(new Error('Lecture de la photo impossible.')); f.readAsDataURL(blob); });
+    },
+    async setPhoto(id, ref) {
+      const r = find(id); guard(r && (db.owners[id] === me().id || isAdmin()));
+      if (ref) { r.photo = ref; r.photo_approved = isAdmin(); } else { delete r.photo; delete r.photo_approved; }
+      save(); return out(r);
+    },
+    async adminPhotoDecision(id, approve) {
+      const r = find(id); guard(r && isAdmin());
+      if (approve) r.photo_approved = true; else { delete r.photo; delete r.photo_approved; }
+      save(); return out(r);
+    },
     async createReport(d) {
       const mine = Object.keys(db.owners).filter(id => db.owners[id] === me().id && Date.now() - new Date(find(id)?.created_at || 0) < 36e5).length;
       guard(true); if (!isAdmin() && mine >= (me().anonymous ? 3 : 10)) throw new Error('Trop de signalements en peu de temps, réessaie dans un moment.');

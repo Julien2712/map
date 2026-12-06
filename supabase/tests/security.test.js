@@ -14,6 +14,7 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
 
   await admin.query(sql('stub.sql'));
   await admin.query(sql('supabase/migrations/20261205000000_init.sql'));
+  await admin.query(sql('supabase/migrations/20261206000000_photos.sql'));
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
 
@@ -168,6 +169,42 @@ ligne2',48.17,2.25)`);
   r = await admin.query('select count(*)::int n from public.report_owners where report_id=$1', [mine]); ok('plus aucun lien auteur', r.rows[0].n === 0, r.rows);
   r = await admin.query('select count(*)::int n from public.report_votes where voter=$1', [B]); ok('ses votes sont supprimés', r.rows[0].n === 0, r.rows);
   r = await as('authenticated', userJ(ADM), `select public.delete_my_account(true)`); ok('le dernier admin ne peut pas se supprimer', !!r.err, r);
+
+  console.log('\n[Photos]');
+  const G = await mkUser(null, true), H = await mkUser(null, true);
+  const u1 = '11111111-1111-4111-8111-111111111111', u2 = '22222222-2222-4222-8222-222222222222', u3 = '33333333-3333-4333-8333-333333333333';
+  r = await as('authenticated', anonJ(G), `insert into public.reports (title,category,severity,place,lat,lng) values ('Photo test','voirie',2,'Rue',48.17,2.25) returning id`);
+  const PR = r.rows[0].id;
+  const addPh = (uid, path, extra) => as('authenticated', anonJ(uid), `insert into public.report_photos (report_id,path${extra ? ',approved' : ''}) values ('${PR}','${path}'${extra ? ',true' : ''})`);
+  r = await addPh(H, `${H}/${u2}.jpg`); ok('un autre ne peut pas attacher une photo à mon signalement', !!r.err, r);
+  r = await addPh(G, `${H}/${u2}.jpg`); ok('photo du dossier d\'un autre refusée', !!r.err, r);
+  r = await addPh(G, `${G}/../x.png`); ok('chemin invalide refusé', !!r.err, r);
+  r = await addPh(G, `${G}/${u1}.jpg`, true); ok('impossible de se valider soi-même (approved interdit)', !!r.err, r);
+  r = await addPh(G, `${G}/${u1}.jpg`); ok('l\'auteur attache sa photo', !r.err, r);
+  r = await admin.query('select approved from public.report_photos where report_id=$1', [PR]); ok('la photo est en attente par défaut', r.rows[0] && r.rows[0].approved === false, r.rows);
+  r = await as('anon', {}, `select * from public.report_photos`); ok('le public ne voit pas la photo en attente', r.count === 0, r);
+  r = await as('authenticated', anonJ(H), `select * from public.report_photos`); ok('un autre visiteur ne la voit pas', r.count === 0, r);
+  r = await as('authenticated', anonJ(G), `select * from public.report_photos`); ok('l\'auteur la voit', r.count === 1, r);
+  r = await as('authenticated', anonJ(G), `update public.report_photos set approved=true where report_id='${PR}'`); ok('l\'auteur ne peut pas la valider', r.count === 0 || !!r.err, r);
+  r = await as('authenticated', anonJ(H), `update public.report_photos set approved=true where report_id='${PR}'`); ok('un autre ne peut pas la valider', r.count === 0 || !!r.err, r);
+  r = await as('authenticated', userJ(ADM), `select * from public.report_photos`); ok('l\'admin voit les photos en attente', r.count === 1, r);
+  r = await as('authenticated', userJ(ADM), `update public.report_photos set approved=true where report_id='${PR}'`); ok('l\'admin valide la photo', r.count === 1, r);
+  r = await as('anon', {}, `select path from public.report_photos`); ok('le public voit la photo validée', r.count === 1, r);
+  r = await as('authenticated', anonJ(G), `update public.report_photos set path='${G}/${u3}.jpg' where report_id='${PR}'`); ok('on ne modifie pas le chemin (colonne non autorisée)', !!r.err || r.count === 0, r);
+  r = await as('authenticated', anonJ(H), `delete from public.report_photos where report_id='${PR}'`); ok('un autre ne peut pas la supprimer', r.count === 0, r);
+  r = await as('authenticated', anonJ(G), `delete from public.report_photos where report_id='${PR}'`); ok('l\'auteur supprime sa photo', r.count === 1, r);
+  r = await addPh(G, `${G}/${u3}.jpg`); await as('authenticated', anonJ(G), `delete from public.reports where id='${PR}'`);
+  r = await admin.query('select count(*)::int n from public.report_photos where report_id=$1', [PR]); ok('supprimer le signalement supprime sa photo', r.rows[0].n === 0, r.rows);
+  const putObj = (uid, folder, id) => `insert into storage.objects (bucket_id,name,owner_id) values ('report-photos','${folder}/${id}.jpg','${uid}')`;
+  r = await as('authenticated', anonJ(G), putObj(G, G, u1)); ok('dépôt dans son dossier', !r.err, r);
+  r = await as('authenticated', anonJ(G), putObj(G, H, u2)); ok('dépôt dans le dossier d\'un autre refusé', !!r.err, r);
+  r = await as('authenticated', anonJ(G), `insert into storage.objects (bucket_id,name,owner_id) values ('report-photos','${G}/nimportequoi.php','${G}')`); ok('nom de fichier non conforme refusé', !!r.err, r);
+  for (let i = 0; i < 5; i++) await as('authenticated', anonJ(G), putObj(G, G, `4444444${i}-4444-4444-8444-444444444444`));
+  r = await as('authenticated', anonJ(G), putObj(G, G, '55555555-5555-4555-8555-555555555555')); ok('quota de 6 photos par heure', !!r.err, r);
+  r = await as('authenticated', anonJ(H), `select * from storage.objects`); ok('H ne voit pas les fichiers de G', r.count === 0, r);
+  r = await as('authenticated', anonJ(H), `delete from storage.objects where name like '${G}/%'`); ok('H ne peut pas supprimer les fichiers de G', r.count === 0, r);
+  r = await as('authenticated', anonJ(G), `delete from storage.objects where name='${G}/${u1}.jpg'`); ok('G supprime sa photo', r.count === 1, r);
+  r = await as('authenticated', userJ(ADM), `delete from storage.objects where name like '${G}/%'`); ok('l\'admin supprime les photos des autres', r.count === 5, r);
 
   console.log(`\n=== ${pass} réussis, ${fail} échoués ===`);
   await admin.end(); await pg.stop(); process.exit(fail ? 1 : 0);

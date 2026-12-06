@@ -11,7 +11,10 @@ window.Pith = {
        les règles RLS de la base (voir supabase/migrations). Ne JAMAIS mettre de clé « service_role » ici.
        Laisse vide pour utiliser le mode local de développement (données dans le navigateur). */
     SUPABASE_URL: '',
-    SUPABASE_KEY: ''
+    SUPABASE_KEY: '',
+
+    /* Cloudflare Turnstile (anti-robot) : clé de SITE, publique. Laisse vide pour désactiver. */
+    TURNSTILE_SITEKEY: ''
   },
 
   /* Types de dégradations (clés fixes : elles sont aussi vérifiées côté base de données) */

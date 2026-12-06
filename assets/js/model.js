@@ -35,6 +35,16 @@ Pith.model = (() => {
     return { data: { title: t.value, category: input.category, severity: sev, place: p.value, description: d.value || null, lat, lng } };
   }
 
+  /* Adresse d'une photo, uniquement si elle respecte un format strict (jamais d'URL libre venant du serveur). */
+  const PATH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
+  function photoUrl(r) {
+    const path = r.photo_path, local = r.photo;
+    if (typeof path === 'string' && PATH.test(path) && /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(config.SUPABASE_URL))
+      return `${config.SUPABASE_URL}/storage/v1/object/public/report-photos/${path}`;
+    if (typeof local === 'string' && local.length < 700000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(local)) return local;
+    return '';
+  }
+
   /* Reçoit une ligne (snake_case ou camelCase) et renvoie un signalement sûr, ou null. */
   function fromRow(r) {
     if (!r || typeof r !== 'object') return null;
@@ -48,7 +58,7 @@ Pith.model = (() => {
       flags: Math.max(0, num(r.flag_count ?? r.flags)),
       status: r.status === 'resolved' ? 'resolved' : 'open',
       resolvedBy: r.resolved_by === 'votes' || r.resolved_by === 'admin' ? r.resolved_by : (r.resolvedBy === 'votes' || r.resolvedBy === 'admin' ? r.resolvedBy : null),
-      hidden: r.hidden === true,
+      hidden: r.hidden === true, photoUrl: photoUrl(r), photoApproved: r.photo_approved === true,
       createdAt: str(r.created_at ?? r.createdAt, 40), updatedAt: str(r.updated_at ?? r.updatedAt, 40)
     };
     if (!utils.isUuid(o.id) || !o.title || !cats[o.category] || !severities[o.severity]) return null;
@@ -64,5 +74,5 @@ Pith.model = (() => {
     return { level, label: ['', 'À confirmer', 'Confirmé', 'Très fiable'][level] };
   }
 
-  return { validate, fromRow, confidence, text };
+  return { validate, fromRow, confidence, text, PATH };
 })();

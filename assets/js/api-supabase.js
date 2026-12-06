@@ -6,6 +6,7 @@ Pith.backends = Pith.backends || {};
 Pith.backends.supabase = (() => {
   const { config, model, utils } = Pith;
   const COLS = 'id,title,category,severity,place,description,lat,lng,up_count,down_count,flag_count,status,resolved_by,hidden,created_at,updated_at';
+  const listeners = [];
   let sb, cur = { id: null, anonymous: true, email: null, role: null, name: null };
 
   // Traduit les erreurs techniques en messages clairs (les messages de la base sont déjà en français).
@@ -37,13 +38,27 @@ Pith.backends.supabase = (() => {
       if (p.data) { cur.role = p.data.role === 'admin' ? 'admin' : 'user'; cur.name = p.data.display_name || null; }
     }
   }
+  /* La session anonyme n'est créée qu'à la 1re action (signaler, voter…), pas à la simple visite :
+     moins de données, et le captcha n'est demandé qu'à ceux qui agissent. */
   async function ensureSession() {
     const { data } = await sb.auth.getSession();
-    if (!data.session) check(await sb.auth.signInAnonymously(), 'Impossible d’ouvrir une session.');
+    if (!data.session) {
+      const captchaToken = await Pith.captcha.token();
+      check(await sb.auth.signInAnonymously(captchaToken ? { options: { captchaToken } } : undefined), 'Impossible d’ouvrir une session.');
+    }
     await refreshUser();
   }
+  const ghost = () => !cur.id;                                           // pas encore de session : rien à lire côté « mes données »
 
-  const rows = data => (data || []).map(model.fromRow).filter(Boolean);
+  /* Ajoute à chaque signalement sa photo (si on a le droit de la voir : validée, ou la nôtre, ou on est admin). */
+  async function withPhotos(raw) {
+    const list = raw || [], ids = list.map(r => r.id).filter(utils.isUuid);
+    if (!ids.length) return [];
+    const ph = ids.length ? ((await sb.from('report_photos').select('report_id,path,approved').in('report_id', ids)).data || []) : [];
+    const by = new Map(ph.map(x => [x.report_id, x]));
+    return list.map(r => { const p = by.get(r.id); return model.fromRow(p ? { ...r, photo_path: p.path, photo_approved: p.approved === true } : r); }).filter(Boolean);
+  }
+  const one = async id => (await withPhotos([check(await sb.from('reports').select(COLS).eq('id', id).single())]))[0];
 
   return {
     name: 'supabase',
@@ -51,22 +66,46 @@ Pith.backends.supabase = (() => {
       sb = window.supabase.createClient(config.SUPABASE_URL, config.SUPABASE_KEY, {
         auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' }
       });
-      await ensureSession();
+      // setTimeout : on n'appelle jamais Supabase depuis son propre rappel (risque de blocage connu).
+      sb.auth.onAuthStateChange(event => { setTimeout(async () => { if (event !== 'TOKEN_REFRESHED') await refreshUser().catch(() => {}); listeners.forEach(f => f(event)); }, 0); });
+      await refreshUser();
     },
     user() { return { ...cur }; },
-    onAuthChange(f) {
-      sb.auth.onAuthStateChange((event) => { setTimeout(async () => { if (event !== 'TOKEN_REFRESHED') await refreshUser(); f(event); }, 0); });
-    },
+    onAuthChange(f) { listeners.push(f); },
 
     async listReports() {
       const r = await sb.from('reports').select(COLS).order('created_at', { ascending: false }).limit(1000);
-      return rows(check(r, 'Impossible de charger les signalements.'));
+      return withPhotos(check(r, 'Impossible de charger les signalements.'));
     },
-    async myReportIds() { const r = check(await sb.from('report_owners').select('report_id')); return new Set(r.map(x => x.report_id).filter(utils.isUuid)); },
-    async myVotes() { const r = check(await sb.from('report_votes').select('report_id,value')); return new Map(r.filter(x => utils.isUuid(x.report_id)).map(x => [x.report_id, x.value === -1 ? -1 : 1])); },
-    async myFlags() { const r = check(await sb.from('report_flags').select('report_id')); return new Set(r.map(x => x.report_id).filter(utils.isUuid)); },
+    async myReportIds() { if (ghost()) return new Set(); const r = check(await sb.from('report_owners').select('report_id')); return new Set(r.map(x => x.report_id).filter(utils.isUuid)); },
+    async myVotes() { if (ghost()) return new Map(); const r = check(await sb.from('report_votes').select('report_id,value')); return new Map(r.filter(x => utils.isUuid(x.report_id)).map(x => [x.report_id, x.value === -1 ? -1 : 1])); },
+    async myFlags() { if (ghost()) return new Set(); const r = check(await sb.from('report_flags').select('report_id')); return new Set(r.map(x => x.report_id).filter(utils.isUuid)); },
 
+    /* Envoie une photo déjà réduite (JPEG) dans son dossier personnel et renvoie son chemin. */
+    async uploadPhoto(blob) {
+      await ensureSession();
+      const path = `${cur.id}/${utils.uid()}.jpg`;
+      const r = await sb.storage.from('report-photos').upload(path, blob, { contentType: 'image/jpeg', upsert: false, cacheControl: '31536000' });
+      if (r.error) throw new Error(/exceeded|too large|size/i.test(r.error.message || '') ? 'Photo trop lourde.' : (/policy|row-level|security/i.test(r.error.message || '') ? 'Trop de photos envoyées, réessaie plus tard.' : 'Envoi de la photo impossible.'));
+      return path;
+    },
+    /* Rattache (ou retire, avec null) la photo d'un signalement. Elle reste invisible du public jusqu'à validation par un admin. */
+    async setPhoto(id, path) {
+      const old = (await sb.from('report_photos').select('path').eq('report_id', id).maybeSingle()).data;
+      if (old) { check(await sb.from('report_photos').delete().eq('report_id', id), 'Impossible de retirer la photo.'); this.removePhotos([old.path]); }
+      if (path) check(await sb.from('report_photos').insert({ report_id: id, path }), 'Impossible d’ajouter la photo.');
+      return one(id);
+    },
+    async adminPhotoDecision(id, approve) {
+      if (approve) { check(await sb.from('report_photos').update({ approved: true }).eq('report_id', id), 'Validation impossible.'); return one(id); }
+      return this.setPhoto(id, null);
+    },
+    async removePhotos(paths) {
+      const ok = (paths || []).filter(p => typeof p === 'string' && model.PATH.test(p));
+      if (ok.length) await sb.storage.from('report-photos').remove(ok).catch(() => {});   // au mieux : l'échec n'empêche rien
+    },
     async createReport(d) {
+      await ensureSession();
       const r = await sb.from('reports').insert({ title: d.title, category: d.category, severity: d.severity, place: d.place, description: d.description, lat: d.lat, lng: d.lng }).select(COLS).single();
       return model.fromRow(check(r, 'Impossible d’enregistrer le signalement.'));
     },
@@ -75,22 +114,26 @@ Pith.backends.supabase = (() => {
       const p = {}; for (const k of allowed) if (k in patch) p[k] = patch[k];
       const r = check(await sb.from('reports').update(p).eq('id', id).select(COLS), 'Impossible de modifier.');
       if (!r.length) throw new Error('Action non autorisée.');
-      return model.fromRow(r[0]);
+      return (await withPhotos([r[0]]))[0];
     },
     async deleteReport(id) {
+      const old = (await sb.from('report_photos').select('path').eq('report_id', id).maybeSingle()).data;
       const r = check(await sb.from('reports').delete().eq('id', id).select('id'), 'Impossible de supprimer.');
       if (!r.length) throw new Error('Action non autorisée.');
+      if (old && old.path) this.removePhotos([old.path]);
     },
     async vote(id, value) {
+      await ensureSession();
       if (value === 0) check(await sb.from('report_votes').delete().eq('report_id', id).eq('voter', cur.id));
       else check(await sb.from('report_votes').upsert({ report_id: id, voter: cur.id, value: value > 0 ? 1 : -1 }, { onConflict: 'report_id,voter' }), 'Impossible d’enregistrer ton avis.');
-      return model.fromRow(check(await sb.from('reports').select(COLS).eq('id', id).single()));
+      return one(id);
     },
     async flag(id) {
+      await ensureSession();
       const r = await sb.from('report_flags').insert({ report_id: id, user_id: cur.id });
       if (r.error && r.error.code !== '23505') throw fail(r.error, 'Impossible de signaler.');
       const g = await sb.from('reports').select(COLS).eq('id', id).maybeSingle();
-      return g.data ? model.fromRow(g.data) : null;
+      return g.data ? (await withPhotos([g.data]))[0] : null;
     },
     async nearby(lat, lng, radius) {
       const r = check(await sb.rpc('nearby_reports', { p_lat: lat, p_lng: lng, p_radius: radius }));
@@ -103,18 +146,26 @@ Pith.backends.supabase = (() => {
       if (cur.anonymous && cur.id) {                                      // on garde la session : ses signalements suivent
         check(await sb.auth.updateUser({ email, password, data: meta }), 'Création du compte impossible.');
       } else {
-        check(await sb.auth.signUp({ email, password, options: { data: meta, emailRedirectTo: location.origin + location.pathname } }), 'Création du compte impossible.');
+        const captchaToken = await Pith.captcha.token();
+        check(await sb.auth.signUp({ email, password, options: { data: meta, emailRedirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) } }), 'Création du compte impossible.');
       }
       return { needsConfirmation: true };
     },
-    async signIn({ email, password }) { check(await sb.auth.signInWithPassword({ email, password })); await refreshUser(); },
-    async signOut() { await sb.auth.signOut(); await ensureSession(); },
-    async resetPassword(email) { check(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname }), 'Envoi impossible.'); },
+    async signIn({ email, password }) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.signInWithPassword({ email, password, ...(captchaToken ? { options: { captchaToken } } : {}) })); await refreshUser(); },
+    async signOut() { await sb.auth.signOut(); await refreshUser(); },
+    async resetPassword(email) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) }), 'Envoi impossible.'); },
     async updatePassword(pw) { check(await sb.auth.updateUser({ password: pw }), 'Changement impossible.'); },
-    async exportData() { return check(await sb.rpc('export_my_data'), 'Export impossible.'); },
+    async exportData() { if (ghost()) return { info: 'Aucune donnée : ce navigateur n’a encore ni session, ni signalement, ni avis.' }; return check(await sb.rpc('export_my_data'), 'Export impossible.'); },
     async deleteAccount(withReports) {
+      let paths = [];
+      if (withReports && !ghost()) {                                      // on récupère les photos avant que le lien auteur disparaisse
+        const ids = [...await this.myReportIds()];
+        if (ids.length) paths = ((await sb.from('report_photos').select('path').in('report_id', ids)).data || []).map(x => x.path).filter(Boolean);
+      }
+      if (ghost()) { await sb.auth.signOut({ scope: 'local' }); return; }  // aucune session : rien n'est stocké côté serveur
       check(await sb.rpc('delete_my_account', { delete_reports: !!withReports }), 'Suppression impossible.');
-      await sb.auth.signOut({ scope: 'local' }); await ensureSession();
+      await this.removePhotos(paths);
+      await sb.auth.signOut({ scope: 'local' }); await refreshUser();
     },
     async adminListUsers() { return check(await sb.rpc('admin_list_users'), 'Liste indisponible.'); },
     async adminSetRole(id, role) { check(await sb.rpc('admin_set_role', { target: id, new_role: role }), 'Changement impossible.'); },

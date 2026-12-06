@@ -34,11 +34,29 @@ Pith.utils = (() => {
     return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
+  /* Réduit et réencode une photo en JPEG : le passage par le canvas supprime toutes les métadonnées (GPS, appareil…)
+     et neutralise tout contenu piégé. Renvoie un Blob de moins de 350 Ko. */
+  async function compressImage(file) {
+    if (!file || !/^image\//.test(file.type)) throw new Error('Ce fichier n’est pas une image.');
+    if (file.size > 20 * 1024 * 1024) throw new Error('Image trop lourde (20 Mo maximum).');
+    let bmp;
+    try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+    catch { throw new Error('Format d’image non pris en charge (utilise une photo JPEG ou PNG).'); }
+    const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close && bmp.close();
+    for (const q of [0.8, 0.7, 0.6, 0.5, 0.4]) {
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+      if (blob && blob.size <= 350 * 1024) return blob;
+    }
+    throw new Error('Image trop complexe, essaie une autre photo.');
+  }
+
   let timer;
   function toast(msg) {
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
     clearTimeout(timer); timer = setTimeout(() => t.classList.remove('show'), 3500);
   }
 
-  return { $, iso, addDays, todayISO, esc, uid, isUuid, ago, fmtDate, safeGet, safeSet, safeDel, distance, sha256, toast };
+  return { $, iso, addDays, todayISO, esc, uid, isUuid, ago, fmtDate, safeGet, safeSet, safeDel, distance, sha256, compressImage, toast };
 })();
