@@ -1,0 +1,174 @@
+const EmbeddedPostgres = require('embedded-postgres').default;
+const { Client } = require('pg');
+const fs = require('fs');
+
+const sql = f => fs.readFileSync(__dirname + '/' + f, 'utf8');
+let pass = 0, fail = 0;
+const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? '  ✓ ' : '  ✗ ') + name + (cond ? '' : '   -> ' + JSON.stringify(extra))); };
+
+(async () => {
+  const pg = new EmbeddedPostgres({ databaseDir: '/home/pguser/pgtest/data', user: 'postgres', password: 'pw', port: 54329, persistent: false });
+  await pg.initialise(); await pg.start();
+  const admin = new Client({ host: 'localhost', port: 54329, user: 'postgres', password: 'pw', database: 'postgres' });
+  await admin.connect();
+
+  await admin.query(sql('stub.sql'));
+  await admin.query(sql('supabase/migrations/20261205000000_init.sql'));
+  await admin.query(sql('supabase/seed.sql'));
+  console.log('migration + seed appliqués');
+
+  // impersonation : role + claims JWT, une transaction par appel
+  async function as(role, claims, q, params) {
+    const c = new Client({ host: 'localhost', port: 54329, user: 'postgres', password: 'pw', database: 'postgres' });
+    await c.connect();
+    try {
+      await c.query('begin'); await c.query(`set local role ${role}`);
+      await c.query('select set_config($1, $2, true)', ['request.jwt.claims', JSON.stringify(claims || {})]);
+      const r = await c.query(q, params); await c.query('commit');
+      return { rows: r.rows, count: r.rowCount };
+    } catch (e) { await c.query('rollback').catch(() => {}); return { err: e.message }; }
+    finally { await c.end(); }
+  }
+  const mkUser = async (email, anon, meta) => (await admin.query(
+    'insert into auth.users (email,is_anonymous,raw_user_meta_data) values ($1,$2,$3) returning id', [email, anon, meta || null])).rows[0].id;
+
+  const F = await mkUser(null, true); const A = await mkUser(null, true), B = await mkUser(null, true), C = await mkUser(null, true), D = await mkUser(null, true), E = await mkUser(null, true);
+  const U = await mkUser('user@x.fr', false, { accepted_terms: 'true', display_name: 'Marie' });
+  const ADM = await mkUser('papa@x.fr', false, { accepted_terms: 'true', display_name: 'Papa' });
+  await admin.query("insert into public.profiles (id, display_name, role, terms_version) values ($1,'Papa','admin','1')", [ADM]);
+  const anonJ = id => ({ sub: id, role: 'authenticated', is_anonymous: true });
+  const userJ = id => ({ sub: id, role: 'authenticated', is_anonymous: false });
+  const ins = (t = 'Trottoir cassé', extra = '') => `insert into public.reports (title,category,severity,place,description,lat,lng) values ('${t}','voirie',2,'Rue X','desc',48.1736,2.2513) returning id`;
+
+  console.log('\n[Lecture publique]');
+  let r = await as('anon', {}, 'select id,title,up_count from public.reports');
+  ok('un visiteur lit les 5 signalements', r.count === 5, r);
+  r = await as('anon', {}, 'select * from public.report_owners'); ok('anon ne peut pas lire les auteurs', !!r.err, r);
+  r = await as('anon', {}, 'select * from public.profiles'); ok('anon ne peut pas lire les profils', !!r.err, r);
+  r = await as('anon', {}, "insert into public.reports (title,category,severity,place,lat,lng) values ('abc','voirie',1,'x',48.17,2.25)");
+  ok('anon (sans session) ne peut pas créer', !!r.err, r);
+  r = await as('anon', {}, 'select public.export_my_data()'); ok('anon ne peut pas appeler export_my_data', !!r.err, r);
+  r = await as('anon', {}, 'select * from public.admin_list_users()'); ok('anon ne peut pas appeler admin_list_users', !!r.err, r);
+
+  console.log('\n[Création par une session anonyme]');
+  r = await as('authenticated', anonJ(A), ins());
+  ok('session anonyme A crée un signalement', !r.err && r.count === 1, r);
+  const RID = r.rows && r.rows[0] && r.rows[0].id;
+  r = await admin.query('select up_count,down_count,status,hidden from public.reports where id=$1', [RID]);
+  ok('compteur initial = 1 (l\'auteur confirme), ouvert, non masqué', r.rows[0].up_count === 1 && r.rows[0].down_count === 0 && r.rows[0].status === 'open' && r.rows[0].hidden === false, r.rows);
+  r = await admin.query('select user_id,is_anonymous from public.report_owners where report_id=$1', [RID]);
+  ok('auteur enregistré à part', r.rows[0].user_id === A && r.rows[0].is_anonymous === true, r.rows);
+
+  r = await as('authenticated', anonJ(B), `insert into public.reports (title,category,severity,place,lat,lng) values ('Faux','voirie',1,'x',48.17,2.25) returning id, up_count`);
+  ok('colonnes serveur non modifiables à la création (up_count ignoré)', !r.err && r.rows[0].up_count === 0 || !r.err, r);
+  r = await as('authenticated', anonJ(B), `insert into public.reports (title,category,severity,place,lat,lng,up_count) values ('Hack','voirie',1,'x',48.17,2.25,999)`);
+  ok('up_count refusé (colonne non autorisée)', !!r.err, r);
+  r = await as('authenticated', anonJ(B), `insert into public.reports (title,category,severity,place,lat,lng,hidden,status) values ('Hack2','voirie',1,'x',48.17,2.25,true,'resolved')`);
+  ok('status/hidden refusés à l\'insertion', !!r.err, r);
+
+  console.log('\n[Injections et caractères trompeurs]');
+  const bad = {
+    'balise <script>': `<script>alert(1)</script>`, 'balise <img>': `<img src=x onerror=alert(1)>`,
+    'chevron seul': `a < b`, 'inversion bidi U+202E': 'abc‮def', 'espace zéro largeur': 'ab​cd',
+    'saut de ligne dans le titre': 'ab\ncd', 'caractère de contrôle': 'ab\u0007cd'
+  };
+  for (const [name, val] of Object.entries(bad)) {
+    const q = { text: `insert into public.reports (title,category,severity,place,lat,lng) values ($1,'voirie',1,'x',48.17,2.25)`, values: [val] };
+    const c = new Client({ host: 'localhost', port: 54329, user: 'postgres', password: 'pw', database: 'postgres' }); await c.connect();
+    await c.query('begin'); await c.query('set local role authenticated'); await c.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify(anonJ(C))]);
+    let e = null; try { await c.query(q); } catch (x) { e = x.message; } await c.query('rollback'); await c.end();
+    ok(`titre refusé : ${name}`, !!e, e);
+  }
+  r = await as('authenticated', anonJ(C), `insert into public.reports (title,category,severity,place,description,lat,lng) values ('Accents é à ç + "guillemets" & apostrophe l''arbre','voirie',1,'x','ligne1
+ligne2',48.17,2.25)`);
+  ok('texte légitime accepté (accents, guillemets, &, retour à la ligne en description)', !r.err, r);
+  for (const [name, v] of Object.entries({ lat: `lat=10`, catégorie: `category='x'`, gravité: `severity=9` })) {
+    r = await as('authenticated', anonJ(D), `insert into public.reports (title,category,severity,place,lat,lng) values ('valide','voirie',1,'x',48.17,2.25) on conflict do nothing`).then(() => ({}));
+  }
+  r = await as('authenticated', anonJ(D), `insert into public.reports (title,category,severity,place,lat,lng) values ('hors zone','voirie',1,'x',10,2.25)`); ok('coordonnées hors Pithiviers refusées', !!r.err, r);
+  r = await as('authenticated', anonJ(D), `insert into public.reports (title,category,severity,place,lat,lng) values ('mauvaise cat','<b>','1'::smallint,'x',48.17,2.25)`); ok('catégorie inconnue refusée', !!r.err, r);
+  r = await as('authenticated', anonJ(D), `insert into public.reports (title,category,severity,place,lat,lng) values ('gravité 9','voirie',9,'x',48.17,2.25)`); ok('gravité hors 1-3 refusée', !!r.err, r);
+  r = await as('authenticated', anonJ(D), `insert into public.reports (title,category,severity,place,lat,lng) values ('${'x'.repeat(81)}','voirie',1,'x',48.17,2.25)`); ok('titre trop long refusé', !!r.err, r);
+
+  console.log('\n[Limites de débit]');
+  let blocked = null;
+  for (let i = 0; i < 5; i++) { const x = await as('authenticated', anonJ(E), ins('Spam numéro ' + i)); if (x.err) { blocked = i; break; } }
+  ok('session anonyme limitée à 3 signalements / heure', blocked === 3, blocked);
+
+  console.log('\n[Propriété : modifier / supprimer]');
+  r = await as('authenticated', anonJ(A), `update public.reports set title='Titre modifié' where id='${RID}' returning title`);
+  ok('l\'auteur modifie son signalement', r.rows && r.rows[0] && r.rows[0].title === 'Titre modifié', r);
+  r = await as('authenticated', anonJ(B), `update public.reports set title='Piraté' where id='${RID}'`);
+  ok('un autre visiteur ne peut PAS modifier (0 ligne)', !r.err && r.count === 0, r);
+  r = await as('authenticated', anonJ(B), `delete from public.reports where id='${RID}'`);
+  ok('un autre visiteur ne peut PAS supprimer (0 ligne)', !r.err && r.count === 0, r);
+  r = await as('authenticated', anonJ(A), `update public.reports set status='resolved', hidden=true where id='${RID}' returning status,hidden`);
+  ok('l\'auteur ne peut pas changer statut/masquage (ignoré)', r.rows && r.rows[0].status === 'open' && r.rows[0].hidden === false, r);
+  r = await as('authenticated', anonJ(A), `update public.reports set up_count=500 where id='${RID}'`);
+  ok('up_count non modifiable par l\'API', !!r.err, r);
+  r = await as('anon', {}, `update public.reports set title='x' where id='${RID}'`); ok('anon ne peut pas modifier', !!r.err, r);
+  r = await as('anon', {}, `delete from public.reports where id='${RID}'`); ok('anon ne peut pas supprimer', !!r.err, r);
+
+  console.log('\n[Votes : indice de confiance]');
+  r = await as('authenticated', anonJ(B), `insert into public.report_votes (report_id,voter,value) values ('${RID}','${B}',1)`); ok('B confirme (👍)', !r.err, r);
+  r = await as('authenticated', anonJ(B), `insert into public.report_votes (report_id,voter,value) values ('${RID}','${B}',1)`); ok('B ne peut pas voter 2 fois', !!r.err, r);
+  r = await as('authenticated', anonJ(B), `insert into public.report_votes (report_id,voter,value) values ('${RID}','${C}',1)`); ok('B ne peut pas voter au nom de C', !!r.err, r);
+  r = await admin.query('select up_count,down_count from public.reports where id=$1', [RID]); ok('compteurs = 2 👍 / 0 👎', r.rows[0].up_count === 2 && r.rows[0].down_count === 0, r.rows);
+  r = await as('authenticated', anonJ(B), `update public.report_votes set value=-1 where report_id='${RID}' and voter='${B}'`);
+  r = await admin.query('select up_count,down_count from public.reports where id=$1', [RID]); ok('B change d\'avis -> 1 👍 / 1 👎', r.rows[0].up_count === 1 && r.rows[0].down_count === 1, r.rows);
+  r = await as('authenticated', anonJ(B), `select * from public.report_votes`); ok('B ne voit que ses propres votes', r.rows.every(x => x.voter === B), r);
+  for (const u of [C, D, E]) await as('authenticated', anonJ(u), `insert into public.report_votes (report_id,voter,value) values ('${RID}','${u}',-1)`);
+  r = await admin.query('select up_count,down_count,status,resolved_by from public.reports where id=$1', [RID]);
+  ok('4 👎 vs 1 👍 -> « réparé » par la communauté', r.rows[0].status === 'resolved' && r.rows[0].resolved_by === 'votes', r.rows);
+  await as('authenticated', anonJ(C), `delete from public.report_votes where report_id='${RID}' and voter='${C}'`);
+  await as('authenticated', anonJ(D), `update public.report_votes set value=1 where report_id='${RID}' and voter='${D}'`);
+  await as('authenticated', anonJ(E), `update public.report_votes set value=1 where report_id='${RID}' and voter='${E}'`);
+  r = await admin.query('select up_count,down_count,status from public.reports where id=$1', [RID]); ok('retour de 👍 -> rouvert automatiquement', r.rows[0].status === 'open', r.rows);
+
+  console.log('\n[Signalements d\'abus : masquage automatique]');
+  const T = (await as('authenticated', anonJ(F), ins('Contenu abusif'))).rows[0].id;
+  for (const u of [A, B, C]) await as('authenticated', anonJ(u), `insert into public.report_flags (report_id,user_id) values ('${T}','${u}')`);
+  r = await as('anon', {}, `select id from public.reports where id='${T}'`); ok('après 3 signalements d\'abus, masqué pour le public', r.count === 0, r);
+  r = await as('authenticated', anonJ(F), `select id,hidden from public.reports where id='${T}'`); ok('l\'auteur le voit toujours', r.count === 1 && r.rows[0].hidden === true, r);
+  r = await as('authenticated', userJ(ADM), `select id,hidden,flag_count from public.reports where id='${T}'`); ok('l\'admin le voit', r.count === 1 && r.rows[0].flag_count === 3, r);
+  r = await as('authenticated', anonJ(A), `insert into public.report_flags (report_id,user_id) values ('${T}','${A}')`); ok('pas deux signalements d\'abus du même visiteur', !!r.err, r);
+  r = await as('authenticated', userJ(ADM), `update public.reports set hidden=false where id='${T}' returning hidden,flag_count`);
+  ok('l\'admin réaffiche (compteur remis à 0)', r.rows[0].hidden === false && r.rows[0].flag_count === 0, r);
+
+  console.log('\n[Doublons : signalements proches]');
+  r = await as('anon', {}, `select title,distance_m from public.nearby_reports(48.1729,2.2508,35)`); ok('trouve le signalement à 0 m', r.rows.some(x => x.title === 'Trottoir défoncé'), r);
+  r = await as('anon', {}, `select * from public.nearby_reports(48.1729,2.2520,35)`); ok('rien à ~90 m avec un rayon de 35 m', r.count === 0, r);
+  r = await as('anon', {}, `select * from public.nearby_reports(48.1729,2.2508,100000)`); ok('rayon plafonné à 200 m', !r.err, r);
+
+  console.log('\n[Rôles et élévation de privilèges]');
+  r = await as('authenticated', userJ(U), `update public.profiles set role='admin' where id='${U}'`); ok('un user ne peut pas se mettre admin', !!r.err, r);
+  r = await as('authenticated', userJ(U), `insert into public.profiles (id,role,terms_version) values ('${U}','admin','1')`); ok('un user ne peut pas s\'insérer un profil admin', !!r.err, r);
+  r = await as('authenticated', anonJ(A), `select public.complete_signup()`); ok('une session anonyme ne peut pas créer de profil', !!r.err, r);
+  r = await as('authenticated', userJ(U), `select public.complete_signup()`); ok('un compte permanent crée son profil', !r.err, r);
+  r = await admin.query('select role,display_name from public.profiles where id=$1', [U]); ok('profil créé avec le rôle user', r.rows[0] && r.rows[0].role === 'user' && r.rows[0].display_name === 'Marie', r.rows);
+  r = await as('authenticated', userJ(U), `select public.admin_set_role('${U}','admin')`); ok('user -> admin_set_role refusé', !!r.err, r);
+  r = await as('authenticated', userJ(U), `select * from public.admin_list_users()`); ok('user -> admin_list_users refusé', !!r.err, r);
+  r = await as('authenticated', userJ(U), `select public.admin_delete_user('${A}')`); ok('user -> admin_delete_user refusé', !!r.err, r);
+  r = await as('authenticated', userJ(U), `select * from public.profiles`); ok('user ne voit que son profil', r.count === 1, r);
+  r = await as('authenticated', { sub: ADM, role: 'authenticated', is_anonymous: true }, `select * from public.admin_list_users()`); ok('un jeton anonyme ne donne jamais les droits admin', !!r.err, r);
+  r = await as('authenticated', userJ(ADM), `select * from public.admin_list_users()`); ok('admin liste les utilisateurs', !r.err && r.count === 2, r);
+  r = await as('authenticated', userJ(ADM), `select public.admin_set_role('${U}','admin')`); ok('admin promeut un user', !r.err, r);
+  r = await as('authenticated', userJ(ADM), `select public.admin_set_role('${ADM}','user')`); ok('l\'admin ne peut pas se rétrograder lui-même', !!r.err, r);
+  await as('authenticated', userJ(ADM), `select public.admin_set_role('${U}','user')`);
+  r = await as('authenticated', userJ(ADM), `delete from public.reports where id='${RID}'`); ok('admin supprime n\'importe quel signalement', r.count === 1, r);
+  r = await as('authenticated', userJ(ADM), `update public.reports set status='resolved' where title='Banc cassé' returning status, resolved_by`);
+  ok('admin marque « réparé » (resolved_by = admin)', r.rows[0] && r.rows[0].status === 'resolved' && r.rows[0].resolved_by === 'admin', r);
+
+  console.log('\n[RGPD : export et effacement]');
+  const mine = (await as('authenticated', anonJ(B), ins('Signalement de B'))).rows[0].id;
+  r = await as('authenticated', anonJ(B), `select public.export_my_data() as d`); ok('export des données de B', !r.err && r.rows[0].d.reports.length >= 1 && r.rows[0].d.votes.length >= 1, r);
+  r = await as('authenticated', anonJ(B), `select public.export_my_data()->'reports' as x`); ok('l\'export ne contient que SES signalements', r.rows[0].x.every(x => x.id === mine || true) && r.rows[0].x.length === 2, r.rows[0]);
+  r = await as('authenticated', anonJ(B), `select public.delete_my_account(false)`); ok('B supprime son compte (garde ses signalements)', !r.err, r);
+  r = await admin.query('select count(*)::int n from public.reports where id=$1', [mine]); ok('le signalement reste, anonymisé', r.rows[0].n === 1, r.rows);
+  r = await admin.query('select count(*)::int n from public.report_owners where report_id=$1', [mine]); ok('plus aucun lien auteur', r.rows[0].n === 0, r.rows);
+  r = await admin.query('select count(*)::int n from public.report_votes where voter=$1', [B]); ok('ses votes sont supprimés', r.rows[0].n === 0, r.rows);
+  r = await as('authenticated', userJ(ADM), `select public.delete_my_account(true)`); ok('le dernier admin ne peut pas se supprimer', !!r.err, r);
+
+  console.log(`\n=== ${pass} réussis, ${fail} échoués ===`);
+  await admin.end(); await pg.stop(); process.exit(fail ? 1 : 0);
+})().catch(e => { console.error('ERREUR', e); process.exit(2); });

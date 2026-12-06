@@ -1,351 +1,469 @@
 'use strict';
-/* Interface : carte, ruban de jours, liste, fiche, formulaire et modération. */
+/* Interface : carte, liste, fiche, votes, doublons, comptes et administration.
+   Règle d'or : tout texte venant d'un utilisateur passe par esc() avant d'entrer dans le HTML. */
 (() => {
-  const { config, cats, utils, store, auth, ics } = Pith;
-  const { $, esc, fmtDate, todayISO, addDays, toast } = utils;
+  const { config, cats, severities, utils, model, api } = Pith;
+  const { $, esc, toast, isUuid, ago } = utils;
 
-  let events = store.load();
-  const persist = () => store.save(events);
-  const withWhen = e => ({ ...e, when: store.when(e) });
+  let reports = [], myIds = new Set(), myVotes = new Map(), myFlags = new Set(), user = { id: '', anonymous: true, email: null, role: null };
+  let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, openedAt = 0, editingId = null, pending = null, busy = false;
+  const filter = { cats: new Set(), sev: null, mine: false, resolved: false, q: '' };
+  const isAdmin = () => user.role === 'admin';
 
-  /* ========= Icônes (SVG simples, couleur du texte) ========= */
-  const svg = (d, fill = 'none') => `<svg class="ico" viewBox="0 0 20 20" fill="${fill}" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  /* ========= Icônes (SVG simples) ========= */
+  const svg = (d, extra = '') => `<svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}${extra}</svg>`;
+  const thumb = '<path d="M6.500 9v8H4a1 1 0 01-1-1v-6a1 1 0 011-1zm0 0l3-6a1.800 1.800 0 012 2.300L10.800 8H16a1.500 1.500 0 011.500 1.800l-1 5.500A2 2 0 0114.500 17H6.500"/>';
   const ico = {
     cal: svg('<rect x="3" y="4.500" width="14" height="12" rx="2"/><path d="M3 8.500h14M7 3v3M13 3v3"/>'),
     pin: svg('<path d="M10 17.500s-5.500-5-5.500-9a5.500 5.500 0 0111 0c0 4-5.500 9-5.500 9z"/><circle cx="10" cy="8.500" r="2"/>'),
-    walk: svg('<circle cx="11" cy="4" r="1.600"/><path d="M11 6.500L8.500 10l2.500 2 1 4.500M8.500 10L6 11.500M11 6.500l2.500 2.500 2 .5M11 12l-2 4.500"/>'),
-    repeat: svg('<path d="M4 9V8a3 3 0 013-3h8l-2-2M16 11v1a3 3 0 01-3 3H5l2 2"/>'),
-    user: svg('<circle cx="10" cy="7" r="3"/><path d="M4 16.500c.8-3 3-4.500 6-4.500s5.200 1.500 6 4.500"/>')
+    up: svg(thumb),
+    down: svg(`<g transform="rotate(180 10 10)">${thumb}</g>`)
   };
 
   /* ========= Carte ========= */
   const map = L.map('map', {
     center: config.CENTER, zoom: 15, minZoom: 12, maxZoom: 19,
-    maxBounds: config.BOUNDS.pad(0.2), maxBoundsViscosity: 0.9,
-    zoomControl: false, attributionControl: false
+    maxBounds: config.BOUNDS.pad(0.2), maxBoundsViscosity: 0.9, zoomControl: false, attributionControl: false
   });
   L.control.attribution({ prefix: false, position: 'bottomright' }).addTo(map);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'
   }).addTo(map);
+  const layer = L.layerGroup().addTo(map);
+  const meLayer = L.layerGroup().addTo(map);
 
-  const layer = L.layerGroup().addTo(map);       // épingles
-  const walkLayer = L.layerGroup().addTo(map);   // trait « à pied depuis le centre »
-  let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, openedAt = 0;
-  const filter = { cats: new Set(), q: '', day: null, price: null };
-
-  const pinIcon = (e, active) => L.divIcon({
-    className: `pin cat-${e.cat}` + (active ? ' active' : ''),
-    html: `<span class="cat-${e.cat}"></span>` + (e.when === todayISO() ? '<i class="pulse"></i>' : ''),
+  const pinIcon = (r, active) => L.divIcon({
+    className: `pin cat-${r.category}` + (active ? ' active' : '') + (r.status === 'resolved' ? ' resolved' : ''),
+    html: `<span class="cat-${r.category}"></span>` + (r.severity === 3 && r.status === 'open' ? '<i class="pulse"></i>' : ''),
     iconSize: [30, 30], iconAnchor: [15, 28]
   });
 
   /* ========= Données affichées ========= */
-  const byWhen = (a, b) => (a.when + (a.time || '99')).localeCompare(b.when + (b.time || '99'));
-  const byRaw = (a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99'));
+  const byPriority = (a, b) => (b.severity - a.severity) || ((b.up - b.down) - (a.up - a.down)) || b.createdAt.localeCompare(a.createdAt);
 
-  function visible(ignoreDay = false) {
-    const q = filter.q.toLowerCase(), t = todayISO();
-    return events.filter(e => e.status === 'approved').map(withWhen)
-      .filter(e => e.when >= t)
-      .filter(e => !filter.cats.size || filter.cats.has(e.cat))
-      .filter(e => !filter.price || e.price === filter.price)
-      .filter(e => !q || (e.title + ' ' + e.place + ' ' + e.org + ' ' + e.desc).toLowerCase().includes(q))
-      .filter(e => ignoreDay || !filter.day || e.when === filter.day)
-      .sort(byWhen);
+  function visible(ignoreSeverity = false) {
+    const q = filter.q.toLowerCase();
+    return reports
+      .filter(r => !r.hidden)
+      .filter(r => filter.resolved || r.status === 'open')
+      .filter(r => !filter.cats.size || filter.cats.has(r.category))
+      .filter(r => !filter.mine || myIds.has(r.id))
+      .filter(r => !q || (r.title + ' ' + r.place + ' ' + r.description).toLowerCase().includes(q))
+      .filter(r => ignoreSeverity || !filter.sev || r.severity === filter.sev)
+      .sort(byPriority);
   }
-
-  function walkInfo(e) {
-    const m = utils.distance(config.CENTER, [e.lat, e.lng]);
-    if (m < 60) return { text: 'Au cœur du centre-ville', short: '' };
-    const min = Math.max(1, Math.round(m / config.WALK_M_PER_MIN));
-    return min <= 40
-      ? { text: `≈ ${min} min à pied du centre-ville`, short: min >= 3 ? `${min} min à pied` : '' }
-      : { text: `≈ ${(m / 1000).toFixed(1).replace('.', ',')} km du centre-ville`, short: `${(m / 1000).toFixed(1).replace('.', ',')} km` };
-  }
-
-  const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'lien'; } };
-  const priceTag = e => e.price === 'free' ? '<span class="free-tag">Gratuit</span>' : e.price === 'paid' ? '<span class="free-tag paid">Payant</span>' : '';
-  const recurText = e => `Tous les ${fmtDate(e.date, { weekday: 'long' })}s`;
 
   /* ========= Rendu ========= */
   function renderChips() {
     $('#chips').innerHTML = Object.entries(cats).map(([k, c]) =>
       `<button type="button" class="chip cat-${k}" data-cat="${k}" aria-pressed="${filter.cats.has(k)}"><i></i>${esc(c.label)}</button>`).join('')
       + '<span class="sep" aria-hidden="true"></span>'
-      + `<button type="button" class="chip tog" data-price="free" aria-pressed="${filter.price === 'free'}">Gratuit</button>`
-      + `<button type="button" class="chip tog" data-price="paid" aria-pressed="${filter.price === 'paid'}">Payant</button>`;
+      + `<button type="button" class="chip tog" data-tog="mine" aria-pressed="${filter.mine}">Mes signalements</button>`
+      + `<button type="button" class="chip tog" data-tog="resolved" aria-pressed="${filter.resolved}">Voir les réparés</button>`;
     $('#fCat').innerHTML = Object.entries(cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
+    $('#fSev').innerHTML = '<option value="" disabled selected>Choisir…</option>'
+      + Object.entries(severities).map(([k, s]) => `<option value="${k}">${esc(s.label)} · ${esc(s.hint)}</option>`).join('');
   }
 
   function renderStrip() {
-    const base = visible(true), t = todayISO();
-    $('#strip').innerHTML = Array.from({ length: 7 }, (_, i) => {
-      const day = addDays(i), n = base.filter(e => e.when === day).length;
-      const wd = i === 0 ? 'auj.' : fmtDate(day, { weekday: 'short' }).replace('.', '');
-      return `<button type="button" class="day${day === t ? ' today' : ''}" data-day="${day}" aria-pressed="${filter.day === day}" aria-label="${esc(fmtDate(day, { weekday: 'long', day: 'numeric', month: 'long' }))} : ${n} sortie${n > 1 ? 's' : ''}">
-        <span>${esc(wd)}</span><b>${esc(fmtDate(day, { day: 'numeric' }))}</b><i class="dots">${'<u></u>'.repeat(Math.min(n, 3))}</i></button>`;
+    const base = visible(true);
+    $('#strip').innerHTML = Object.entries(severities).map(([k, s]) => {
+      const n = base.filter(r => r.severity === Number(k)).length;
+      return `<button type="button" class="day" data-sev="${k}" aria-pressed="${filter.sev === Number(k)}" aria-label="${esc(s.label)} : ${n} signalement${n > 1 ? 's' : ''}">
+        <span>${esc(s.label)}</span><b>${n}</b><i class="dots">${'<u class="sev"></u>'.repeat(Number(k))}</i></button>`;
     }).join('');
   }
 
+  const sevTag = r => r.status === 'resolved'
+    ? '<span class="state-tag">Réparé</span>'
+    : `<span class="sev-tag sev-${r.severity}">${esc(severities[r.severity].label)}</span>`;
+
   function renderList() {
-    const list = visible();
-    const n = list.length;
-    $('#count').textContent = (filter.day ? fmtDate(filter.day, { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ' : '')
-      + `${n} sortie${n > 1 ? 's' : ''}`;
-    $('#list').innerHTML = n ? list.map(e =>
-      `<button type="button" class="evt cat-${e.cat}" data-id="${esc(e.id)}" aria-current="${e.id === selectedId}">
-        <div class="date-badge"><b>${esc(fmtDate(e.when, { day: 'numeric' }))}</b><span>${esc(fmtDate(e.when, { month: 'short' }))}</span></div>
-        <div class="evt-body"><h3>${esc(e.title)}${priceTag(e)}</h3>
-        <p>${e.time ? esc(e.time) + ' · ' : ''}${esc(e.place)}${e.recur ? ' · chaque semaine' : ''}</p></div></button>`).join('')
-      : '<div class="empty">Aucun événement ne correspond.<br>Pourquoi pas en proposer un ?</div>';
+    const list = visible(), n = list.length;
+    $('#count').textContent = `${n} signalement${n > 1 ? 's' : ''}${filter.resolved ? '' : ' ouvert' + (n > 1 ? 's' : '')}`;
+    $('#list').innerHTML = n ? list.map(r =>
+      `<button type="button" class="evt cat-${r.category}${r.status === 'resolved' ? ' resolved' : ''}" data-id="${esc(r.id)}" aria-current="${r.id === selectedId}">
+        <div class="date-badge"><b>${r.up}</b><span>avis</span></div>
+        <div class="evt-body"><h3>${esc(r.title)}${sevTag(r)}</h3><p>${esc(r.place)} · ${esc(ago(r.createdAt))}</p></div></button>`).join('')
+      : '<div class="empty">Aucun signalement ne correspond.<br>Un problème près de chez toi ? Signale-le !</div>';
   }
 
   function renderMarkers() {
     layer.clearLayers();
-    visible().forEach(e => {
-      L.marker([e.lat, e.lng], { icon: pinIcon(e, e.id === selectedId), title: e.title, keyboard: true })
-        .on('click', () => select(e.id, false)).addTo(layer);
+    visible().forEach(r => {
+      L.marker([r.lat, r.lng], { icon: pinIcon(r, r.id === selectedId), title: r.title, keyboard: true })
+        .on('click', e => { if (picking) { pickedLatLng = e.latlng; endPick(); } else select(r.id, false); }).addTo(layer);
     });
   }
 
-  function renderWalk(e) {
-    walkLayer.clearLayers();
-    if (!e) return;
-    const w = walkInfo(e);
-    if (!w.short) return;
-    L.circleMarker(config.CENTER, { radius: 5, color: '#fff', weight: 2, fillColor: '#2f4a3a', fillOpacity: 1, interactive: false })
-      .bindTooltip('Centre-ville', { permanent: true, direction: 'bottom', offset: [0, 6], className: 'centre-tip' }).addTo(walkLayer);
-    L.polyline([config.CENTER, [e.lat, e.lng]], { color: '#c0623a', weight: 3, dashArray: '2 8', lineCap: 'round', interactive: false })
-      .bindTooltip(w.short, { permanent: true, direction: 'center', className: 'walk-tip' }).addTo(walkLayer);
-  }
-
   function renderCard() {
-    const raw = events.find(x => x.id === selectedId && x.status === 'approved');
+    const r = reports.find(x => x.id === selectedId && !x.hidden);
     const card = $('#card');
-    document.body.classList.toggle('has-card', !!raw);
-    renderWalk(raw && withWhen(raw));
-    if (!raw) { card.innerHTML = ''; return; }
-    const e = withWhen(raw), c = cats[e.cat], w = walkInfo(e);
-    card.className = `float card cat-${e.cat}`;
+    document.body.classList.toggle('has-card', !!r);
+    if (!r) { card.innerHTML = ''; return; }
+    const c = cats[r.category], conf = model.confidence(r), mine = myIds.has(r.id), v = myVotes.get(r.id) || 0;
+    card.className = `float card cat-${r.category}`;
+    const state = r.status === 'resolved'
+      ? `<p class="banner-state">${r.resolvedBy === 'admin' ? 'Marqué comme réparé par l’administration.' : 'Probablement réparé : plusieurs personnes disent que ce n’est plus le cas.'}</p>` : '';
     card.innerHTML = `<div class="card-band"></div><div class="card-inner">
       <button class="btn small icon close" type="button" data-act="close" aria-label="Fermer la fiche">✕</button>
-      <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${priceTag(e)}</div>
-      <h2>${esc(e.title)}</h2>
+      <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag(r)}</div>
+      <h2>${esc(r.title)}</h2>
       <div class="meta">
-        <span>${ico.cal}<span>${esc(fmtDate(e.when, { weekday: 'long', day: 'numeric', month: 'long' }))}${e.time ? ' · ' + esc(e.time) : ''}</span></span>
-        ${e.recur ? `<span>${ico.repeat}<span>${esc(recurText(e))}</span></span>` : ''}
-        <span>${ico.pin}<span>${esc(e.place)}</span></span>
-        <span>${ico.walk}<span>${esc(w.text)}</span></span>
-        ${e.org ? `<span>${ico.user}<span>${esc(e.org)}</span></span>` : ''}
+        <span>${ico.pin}<span>${esc(r.place)}</span></span>
+        <span>${ico.cal}<span>Signalé ${esc(ago(r.createdAt))}</span></span>
       </div>
-      ${e.desc ? `<p class="desc">${esc(e.desc)}</p>` : ''}
+      ${state}
+      <div class="trust">
+        <div class="trust-head"><span>Indice de confiance</span><b>${esc(r.status === 'resolved' ? 'Réparé ?' : conf.label)}</b></div>
+        <div class="meter l${conf.level}${r.status === 'resolved' ? ' resolved' : ''}"><i class="on"></i><i${conf.level >= 2 ? ' class="on"' : ''}></i><i${conf.level >= 3 ? ' class="on"' : ''}></i></div>
+      </div>
+      <div class="votes">
+        <button class="vote up" type="button" data-act="up" aria-pressed="${v === 1}">${ico.up}<span>Toujours dégradé</span><b>${r.up}</b></button>
+        <button class="vote down" type="button" data-act="down" aria-pressed="${v === -1}">${ico.down}<span>Réparé ou faux</span><b>${r.down}</b></button>
+      </div>
+      ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}
       <div class="card-actions">
-        ${e.link ? `<a class="btn small primary" target="_blank" rel="noopener noreferrer nofollow" href="${esc(e.link)}">Voir le site · ${esc(hostOf(e.link))}</a>` : ''}
-        <a class="btn small${e.link ? '' : ' primary'}" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/directions?to=${e.lat.toFixed(5)}%2C${e.lng.toFixed(5)}">Itinéraire</a>
-        <button class="btn small" type="button" data-act="ics">Ajouter à mon agenda</button>
+        <a class="btn small primary" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/directions?to=${r.lat.toFixed(5)}%2C${r.lng.toFixed(5)}">Itinéraire</a>
         <button class="btn small" type="button" data-act="share">Partager</button>
+        ${mine || isAdmin() ? '<button class="btn small" type="button" data-act="edit">Modifier</button>' : ''}
+        ${isAdmin() ? `<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : 'Marquer réparé'}</button><button class="btn small" type="button" data-act="hide">Masquer</button>` : ''}
+        ${mine || isAdmin() ? '<button class="btn small danger" type="button" data-act="delete">Supprimer</button>' : ''}
+        ${!mine ? `<button class="btn small ghost" type="button" data-act="flag"${myFlags.has(r.id) ? ' disabled' : ''}>${myFlags.has(r.id) ? 'Abus signalé' : 'Signaler un abus'}</button>` : ''}
       </div></div>`;
   }
 
   const render = () => { renderMarkers(); renderStrip(); renderList(); renderCard(); };
 
-  /* Lien direct vers un événement : #evt=identifiant */
   function setHash(id) {
-    try { history.replaceState(null, '', id ? '#evt=' + encodeURIComponent(id) : location.pathname + location.search); } catch { /* file:// */ }
+    try { history.replaceState(null, '', id ? '#r=' + encodeURIComponent(id) : location.pathname + location.search); } catch { /* file:// */ }
   }
-
   function select(id, fly = true) {
     selectedId = id; setHash(id);
-    const e = events.find(x => x.id === id);
+    const r = reports.find(x => x.id === id);
     render();
-    if (e && fly) map.flyTo([e.lat, e.lng], Math.max(map.getZoom(), 16), { duration: .6 });
+    if (r && fly) map.flyTo([r.lat, r.lng], Math.max(map.getZoom(), 17), { duration: .6 });
   }
   const deselect = () => { selectedId = null; setHash(null); render(); };
+  const replace = r => { if (!r) return; const i = reports.findIndex(x => x.id === r.id); i >= 0 ? reports[i] = r : reports.unshift(r); };
+
+  async function guarded(fn, fallback) {
+    if (busy) return; busy = true;
+    try { return await fn(); } catch (e) { toast(e && e.message ? e.message : fallback || 'Une erreur est survenue.'); } finally { busy = false; }
+  }
+
+  async function loadAll() {
+    user = api.user();
+    const [rs, ids, vs, fs] = await Promise.all([api.listReports(), api.myReportIds(), api.myVotes(), api.myFlags()]);
+    reports = rs; myIds = ids; myVotes = vs; myFlags = fs;
+    $('#btnAdminOpen').hidden = !isAdmin();
+    if (selectedId && !reports.some(r => r.id === selectedId)) selectedId = null;
+    render();
+  }
 
   /* ========= Filtres, liste, fiche ========= */
   $('#chips').addEventListener('click', ev => {
-    const c = ev.target.closest('[data-cat]'), t = ev.target.closest('[data-price]');
+    const c = ev.target.closest('[data-cat]'), t = ev.target.closest('[data-tog]');
     if (c) filter.cats.has(c.dataset.cat) ? filter.cats.delete(c.dataset.cat) : filter.cats.add(c.dataset.cat);
-    else if (t) filter.price = filter.price === t.dataset.price ? null : t.dataset.price;
+    else if (t) filter[t.dataset.tog] = !filter[t.dataset.tog];
     else return;
     renderChips(); render();
   });
   $('#strip').addEventListener('click', ev => {
-    const b = ev.target.closest('[data-day]'); if (!b) return;
-    filter.day = filter.day === b.dataset.day ? null : b.dataset.day;
-    render();
+    const b = ev.target.closest('[data-sev]'); if (!b) return;
+    const s = Number(b.dataset.sev); filter.sev = filter.sev === s ? null : s; render();
   });
   $('#search').addEventListener('input', ev => { filter.q = ev.target.value.trim().slice(0, 60); render(); });
-  $('#list').addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (b) select(b.dataset.id); });
+  $('#list').addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) select(b.dataset.id); });
 
   $('#card').addEventListener('click', ev => {
     const a = ev.target.closest('[data-act]'); if (!a) return;
-    const raw = events.find(x => x.id === selectedId);
-    if (a.dataset.act === 'close') return deselect();
-    if (!raw) return;
-    if (a.dataset.act === 'ics') { ics.download(withWhen(raw)); toast('Fichier d’agenda téléchargé : ouvre-le pour l’ajouter.'); }
-    if (a.dataset.act === 'share') {
-      const url = location.origin + location.pathname + '#evt=' + encodeURIComponent(raw.id);
-      (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
-        .then(() => toast('Lien copié.')).catch(() => toast(url));
+    const r = reports.find(x => x.id === selectedId); if (!r) return;
+    const act = a.dataset.act;
+    if (act === 'close') return deselect();
+    if (act === 'share') {
+      const url = location.origin + location.pathname + '#r=' + encodeURIComponent(r.id);
+      return (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Lien copié.')).catch(() => toast(url));
     }
+    if (act === 'edit') return openForm(r);
+    guarded(async () => {
+      if (act === 'up' || act === 'down') {
+        const want = act === 'up' ? 1 : -1, cur = myVotes.get(r.id) || 0, next = cur === want ? 0 : want;
+        replace(await api.vote(r.id, next)); next ? myVotes.set(r.id, next) : myVotes.delete(r.id);
+        if (act === 'up' && next === 1) toast('Merci, ton avis renforce ce signalement.');
+      } else if (act === 'flag') {
+        if (!confirm('Signaler ce contenu comme abusif (hors sujet, insultes, données personnelles…) ?')) return;
+        replace(await api.flag(r.id)); myFlags.add(r.id); toast('Merci, le contenu sera examiné.');
+        if (r.hidden || (reports.find(x => x.id === r.id) || {}).hidden) selectedId = null;
+      } else if (act === 'delete') {
+        if (!confirm('Supprimer définitivement ce signalement ?')) return;
+        await api.deleteReport(r.id); reports = reports.filter(x => x.id !== r.id); selectedId = null; setHash(null); toast('Signalement supprimé.');
+      } else if (act === 'resolve' || act === 'reopen') {
+        replace(await api.updateReport(r.id, { status: act === 'resolve' ? 'resolved' : 'open' }));
+      } else if (act === 'hide') {
+        replace(await api.updateReport(r.id, { hidden: true })); selectedId = null; setHash(null); toast('Signalement masqué.');
+      }
+      render();
+    });
   });
 
-  $('#btnSurprise').addEventListener('click', () => {
-    const pool = visible().filter(e => e.id !== selectedId);
-    if (!pool.length) return toast('Rien à te proposer avec ces filtres.');
-    select(pool[Math.floor(Math.random() * pool.length)].id);
-  });
+  /* ========= Géolocalisation (uniquement sur clic, jamais envoyée au serveur) ========= */
+  function locate(done) {
+    if (!navigator.geolocation) return toast('La localisation n’est pas disponible sur cet appareil.');
+    navigator.geolocation.getCurrentPosition(p => {
+      const ll = L.latLng(p.coords.latitude, p.coords.longitude);
+      if (!config.BOUNDS.contains(ll)) return toast('Tu n’es pas à Pithiviers : place le point à la main sur la carte.');
+      done(ll);
+    }, () => toast('Localisation refusée ou indisponible.'), { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
+  }
+  $('#btnLocate').addEventListener('click', () => locate(ll => {
+    meLayer.clearLayers();
+    L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#3e6f8e', fillOpacity: 1, interactive: false }).addTo(meLayer);
+    map.flyTo(ll, 17, { duration: .6 });
+  }));
 
   /* ========= Tiroir mobile : 3 positions (réduit / moitié / plein) ========= */
   const mq = matchMedia('(max-width:760px)');
-  const panel = $('#panel'), sheetTop = $('#sheetTop');
-  const root = document.documentElement;
+  const panel = $('#panel'), sheetTop = $('#sheetTop'), root = document.documentElement;
   let snaps = [0, 0, 0], snapIdx = 1, drag = null;
-
   function computeSnaps() {
     const min = sheetTop.offsetHeight + 2, max = Math.round(innerHeight - 86);
-    const mid = Math.round(Math.min(Math.max(innerHeight * 0.46, min + 120), max - 60));
-    return [min, mid, max];
+    return [min, Math.round(Math.min(Math.max(innerHeight * 0.46, min + 120), max - 60)), max];
   }
   function setHeight(h) { panel.style.height = h + 'px'; root.style.setProperty('--sheet-h', h + 'px'); }
   function snapTo(i) { snaps = computeSnaps(); snapIdx = i; panel.classList.remove('dragging'); setHeight(snaps[i]); }
   function layoutSheet() {
-    if (mq.matches) snapTo(snapIdx);
-    else { panel.style.height = ''; root.style.removeProperty('--sheet-h'); }
+    if (mq.matches) snapTo(snapIdx); else { panel.style.height = ''; root.style.removeProperty('--sheet-h'); }
   }
   const nearest = h => snaps.reduce((b, v, i) => Math.abs(v - h) < Math.abs(snaps[b] - h) ? i : b, 0);
-
   sheetTop.addEventListener('pointerdown', ev => {
     if (!mq.matches || ev.target.closest('button')) return;
-    snaps = computeSnaps();
-    drag = { y: ev.clientY, h: panel.offsetHeight, t: performance.now(), moved: false };
-    sheetTop.setPointerCapture(ev.pointerId);
-    panel.classList.add('dragging');
+    snaps = computeSnaps(); drag = { y: ev.clientY, h: panel.offsetHeight, t: performance.now(), moved: false };
+    sheetTop.setPointerCapture(ev.pointerId); panel.classList.add('dragging');
   });
   sheetTop.addEventListener('pointermove', ev => {
-    if (!drag) return;
-    const dy = drag.y - ev.clientY;
-    if (Math.abs(dy) > 4) drag.moved = true;
+    if (!drag) return; const dy = drag.y - ev.clientY; if (Math.abs(dy) > 4) drag.moved = true;
     setHeight(Math.min(snaps[2], Math.max(snaps[0], drag.h + dy)));
   });
   function endDrag(ev) {
-    if (!drag) return;
-    const d = drag; drag = null;
-    if (!d.moved) return snapTo(snapIdx === 2 ? 1 : 2);                    // simple tap : ouvre / referme
-    const v = (d.y - ev.clientY) / Math.max(1, performance.now() - d.t);    // px/ms, > 0 = vers le haut
-    const start = nearest(d.h);
+    if (!drag) return; const d = drag; drag = null;
+    if (!d.moved) return snapTo(snapIdx === 2 ? 1 : 2);
+    const v = (d.y - ev.clientY) / Math.max(1, performance.now() - d.t), start = nearest(d.h);
     snapTo(Math.abs(v) > 0.5 ? Math.min(2, Math.max(0, start + (v > 0 ? 1 : -1))) : nearest(panel.offsetHeight));
   }
-  sheetTop.addEventListener('pointerup', endDrag);
-  sheetTop.addEventListener('pointercancel', endDrag);
-  addEventListener('resize', layoutSheet);
-  mq.addEventListener('change', layoutSheet);
+  sheetTop.addEventListener('pointerup', endDrag); sheetTop.addEventListener('pointercancel', endDrag);
+  addEventListener('resize', layoutSheet); mq.addEventListener('change', layoutSheet);
 
   /* ========= Choix d'un point sur la carte ========= */
   map.on('click', e => {
     if (picking) { pickedLatLng = e.latlng; endPick(); return; }
     if (selectedId) deselect();
   });
-
   function showPicked() {
     if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
     if (pickedLatLng) {
-      pickMarker = L.circleMarker(pickedLatLng, { radius: 9, color: '#fff', weight: 3, fillColor: '#c0623a', fillOpacity: 1, className: 'picked' }).addTo(map);
-      $('#pickInfo').textContent = 'Point choisi ✓';
-    } else $('#pickInfo').textContent = 'Par défaut : centre-ville';
+      pickMarker = L.circleMarker(pickedLatLng, { radius: 9, color: '#fff', weight: 3, fillColor: '#c0623a', fillOpacity: 1, className: 'picked', interactive: false }).addTo(map);
+      $('#pickInfo').textContent = 'Position choisie ✓';
+    } else $('#pickInfo').textContent = 'Aucune position choisie';
   }
   function startPick() { picking = true; document.body.classList.add('picking'); $('#dlgForm').close(); }
   function endPick() { picking = false; document.body.classList.remove('picking'); showPicked(); $('#dlgForm').showModal(); }
   $('#pickBtn').addEventListener('click', startPick);
   $('#cancelPick').addEventListener('click', endPick);
+  $('#gpsBtn').addEventListener('click', () => locate(ll => { pickedLatLng = ll; showPicked(); map.setView(ll, 18); }));
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && picking) endPick(); });
 
-  /* ========= Proposer un événement ========= */
-  $('#btnAdd').addEventListener('click', () => {
-    $('#form').reset(); pickedLatLng = null; showPicked(); $('#formErr').textContent = '';
-    $('#fDate').min = todayISO(); $('#fDate').value = addDays(7);
-    $('#formLead').textContent = auth.isAdmin() ? 'Connecté en modération : publication immédiate.' : 'Il sera publié après validation par la modération.';
-    openedAt = Date.now(); $('#dlgForm').showModal(); $('#fTitle').focus();
-  });
+  /* ========= Formulaire : signaler / modifier ========= */
+  function openForm(r) {
+    editingId = r ? r.id : null; pending = null;
+    $('#form').reset(); $('#formErr').textContent = '';
+    $('#formTitle').textContent = r ? 'Modifier le signalement' : 'Signaler un problème';
+    $('#formLead').textContent = r ? 'Les modifications sont visibles tout de suite.' : 'Pas besoin de compte. Ton signalement est visible tout de suite par tout le monde.';
+    $('#formSubmit').textContent = r ? 'Enregistrer' : 'Envoyer';
+    if (r) {
+      $('#fTitle').value = r.title; $('#fCat').value = r.category; $('#fSev').value = String(r.severity);
+      $('#fPlace').value = r.place; $('#fDesc').value = r.description; pickedLatLng = L.latLng(r.lat, r.lng);
+    } else pickedLatLng = null;
+    showPicked(); openedAt = Date.now(); $('#dlgForm').showModal(); $('#fTitle').focus();
+  }
+  $('#btnAdd').addEventListener('click', () => openForm(null));
+
+  async function persist(data) {
+    if (editingId) { const r = await api.updateReport(editingId, data); replace(r); closeAll(); toast('Modifications enregistrées.'); select(r.id); return; }
+    const r = await api.createReport(data);
+    replace(r); myIds.add(r.id); myVotes.set(r.id, 1); closeAll(); toast('Merci ! Ton signalement est en ligne.'); select(r.id);
+  }
+  const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); };
 
   $('#form').addEventListener('submit', ev => {
     ev.preventDefault();
-    const fd = new FormData(ev.target), err = $('#formErr');
-    err.textContent = '';
-    if (fd.get('website')) return;                                          // piège anti-robots
-    if (Date.now() - openedAt < 3000) { err.textContent = 'Un instant… réessaie dans quelques secondes.'; return; }
-    const last = Number(utils.safeGet(localStorage, 'pith_last_post') || 0);
-    if (!auth.isAdmin() && Date.now() - last < config.POST_GAP_MS) { err.textContent = 'Merci de patienter un peu avant un nouvel envoi.'; return; }
-
-    const ll = pickedLatLng || { lat: config.CENTER[0], lng: config.CENTER[1] };
-    const e = store.clean({
-      id: utils.uid(), title: fd.get('title'), cat: fd.get('cat'), date: fd.get('date'), time: fd.get('time') || '',
-      place: fd.get('place'), org: fd.get('org') || '', link: fd.get('link') || '', price: fd.get('price') || '', recur: fd.get('recur') === 'on' ? 'weekly' : '',
-      desc: fd.get('desc'), lat: ll.lat, lng: ll.lng, status: auth.isAdmin() ? 'approved' : 'pending'
+    const fd = new FormData(ev.target), err = $('#formErr'); err.textContent = '';
+    if (fd.get('website')) return;                                                // piège anti-robots
+    if (!editingId && Date.now() - openedAt < 3000) { err.textContent = 'Un instant… réessaie dans quelques secondes.'; return; }
+    const v = model.validate({
+      title: fd.get('title'), category: fd.get('category'), severity: fd.get('severity'), place: fd.get('place'),
+      description: fd.get('description'), lat: pickedLatLng && pickedLatLng.lat, lng: pickedLatLng && pickedLatLng.lng
     });
-    if (!e || e.title.length < 3) { err.textContent = 'Renseigne au moins un titre (3 caractères) et une date.'; return; }
-    if (!e.place) { err.textContent = 'Indique le lieu.'; return; }
-    if (!e.price) { err.textContent = 'Indique si l\u2019événement est gratuit ou payant.'; return; }
-    if (fd.get('link') && !e.link) { err.textContent = 'Le lien doit commencer par https:// (ex. https://monsite.fr).'; return; }
-    if (e.date < todayISO()) { err.textContent = 'La date doit être aujourd’hui ou plus tard.'; return; }
-
-    events.push(e); persist(); utils.safeSet(localStorage, 'pith_last_post', String(Date.now()));
-    $('#dlgForm').close(); render();
-    toast(e.status === 'approved' ? 'Événement publié.' : 'Merci ! Ton événement sera visible après validation.');
-    if (e.status === 'approved') select(e.id);
+    if (v.error) { err.textContent = v.error; return; }
+    guarded(async () => {
+      if (!editingId) {                                                            // doublon ? on prévient d'abord
+        const dups = await api.nearby(v.data.lat, v.data.lng, config.DUP_RADIUS_M);
+        if (dups.length) { pending = v.data; return showDup(dups); }
+      }
+      await persist(v.data);
+    }, 'Envoi impossible.').then(() => {});
   });
 
-  /* ========= Modération ========= */
-  $('#btnAdmin').addEventListener('click', () => {
-    if (auth.isAdmin()) return openAdmin();
-    $('#loginErr').textContent = ''; $('#lPass').value = ''; $('#dlgLogin').showModal(); $('#lPass').focus();
-  });
-
-  $('#loginForm').addEventListener('submit', async ev => {
-    ev.preventDefault();
-    const res = await auth.login($('#lPass').value);
-    $('#lPass').value = '';
-    if (res.ok) { $('#dlgLogin').close(); openAdmin(); } else $('#loginErr').textContent = res.message;
-  });
-
-  function adminRow(e, pending) {
-    return `<div class="admin-item"><div><b>${esc(e.title)}</b><span>${esc(fmtDate(e.date, { day: 'numeric', month: 'short', year: 'numeric' }))}${e.recur ? ' · chaque semaine' : ''} · ${esc(e.place)}</span></div>
-      <div class="btns">${pending ? `<button class="btn small primary" type="button" data-ok="${esc(e.id)}">Valider</button>` : ''}
-      <button class="btn small danger" type="button" data-del="${esc(e.id)}">${pending ? 'Refuser' : 'Supprimer'}</button></div></div>`;
+  /* ========= Doublons ========= */
+  function showDup(dups) {
+    $('#dupList').innerHTML = dups.map(d =>
+      `<div class="dup-item cat-${d.category}"><div><b>${esc(d.title)}</b><span>${esc(cats[d.category].label)} · ${esc(d.place)} · à ${d.distance} m · ${d.up} avis</span></div>
+       <button class="btn small primary" type="button" data-same="${esc(d.id)}">C'est le même</button></div>`).join('');
+    $('#dlgDup').showModal();
   }
-  function renderAdmin() {
-    const p = events.filter(e => e.status === 'pending').sort(byRaw), l = events.filter(e => e.status === 'approved').sort(byRaw);
-    $('#adminPending').innerHTML = p.length ? p.map(e => adminRow(e, true)).join('') : '<span class="hint">Rien à valider.</span>';
-    $('#adminLive').innerHTML = l.length ? l.map(e => adminRow(e, false)).join('') : '<span class="hint">Aucun événement publié.</span>';
+  $('#dupList').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-same]'); if (!b || !isUuid(b.dataset.same)) return;
+    guarded(async () => {
+      replace(await api.vote(b.dataset.same, 1)); myVotes.set(b.dataset.same, 1); closeAll();
+      toast('Merci ! Ton avis a été ajouté au signalement existant.'); render(); select(b.dataset.same);
+    }, 'Impossible de confirmer.');
+  });
+  $('#dupNew').addEventListener('click', () => guarded(async () => { if (pending) await persist(pending); }, 'Envoi impossible.'));
+  $('#dupCancel').addEventListener('click', () => $('#dlgDup').close());
+
+  /* ========= Compte (facultatif) ========= */
+  const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
+  function paintAccount() {
+    user = api.user();
+    $('#accGuest').hidden = !user.anonymous; $('#accUser').hidden = user.anonymous;
+    if (!user.anonymous) {
+      $('#accInfo').textContent = `Connecté : ${user.email || ''}${user.role === 'admin' ? ' · administrateur' : ''}`;
+      $('#btnAdminFromAcc').hidden = !isAdmin();
+    }
+    $('#btnDeleteMe').textContent = user.anonymous ? 'Effacer mes données de visiteur' : 'Supprimer mon compte';
   }
-  function openAdmin() { renderAdmin(); if (!$('#dlgAdmin').open) $('#dlgAdmin').showModal(); }
+  function setTab(login) {
+    $('#signupForm').hidden = login; $('#loginForm').hidden = !login;
+    $('#tabSignup').setAttribute('aria-pressed', String(!login)); $('#tabLogin').setAttribute('aria-pressed', String(login));
+  }
+  $('#btnAccount').addEventListener('click', () => { paintAccount(); setTab(false); $('#accErr').textContent = ''; $('#signupErr').textContent = ''; $('#loginErr').textContent = ''; $('#dlgAccount').showModal(); });
+  $('#tabSignup').addEventListener('click', () => setTab(false));
+  $('#tabLogin').addEventListener('click', () => setTab(true));
+
+  $('#signupForm').addEventListener('submit', ev => {
+    ev.preventDefault(); const err = $('#signupErr'); err.textContent = '';
+    const email = $('#sEmail').value.trim(), pw = $('#sPass').value, nm = model.text($('#sName').value, 'place');
+    if (!EMAIL.test(email)) return void (err.textContent = 'Adresse e-mail invalide.');
+    if (pw.length < 10) return void (err.textContent = 'Mot de passe : 10 caractères minimum.');
+    if (pw.toLowerCase() === email.toLowerCase()) return void (err.textContent = 'Le mot de passe ne doit pas être ton e-mail.');
+    if ($('#sName').value.trim() && (!nm.ok || nm.value.length < 2)) return void (err.textContent = 'Pseudo invalide (2 à 40 caractères, sans < ni >).');
+    if (!$('#sTerms').checked) return void (err.textContent = 'Coche la case pour accepter les conditions et la politique de confidentialité.');
+    guarded(async () => {
+      const r = await api.signUp({ email, password: pw, displayName: nm.ok ? nm.value.slice(0, 40) : '' });
+      $('#sPass').value = ''; $('#dlgAccount').close(); await loadAll();
+      toast(r.needsConfirmation ? 'Compte créé : clique sur le lien reçu par e-mail pour le confirmer.' : 'Compte créé.');
+    }, 'Création impossible.').then(() => { if (busy === false) { /* erreurs déjà affichées par toast */ } });
+  });
+
+  $('#loginForm').addEventListener('submit', ev => {
+    ev.preventDefault(); const err = $('#loginErr'); err.textContent = '';
+    const email = $('#lEmail').value.trim(), pw = $('#lPass').value;
+    if (!EMAIL.test(email) || !pw) return void (err.textContent = 'Renseigne ton e-mail et ton mot de passe.');
+    guarded(async () => { await api.signIn({ email, password: pw }); $('#lPass').value = ''; $('#dlgAccount').close(); await loadAll(); toast('Connecté.'); });
+  });
+  $('#btnForgot').addEventListener('click', () => {
+    const email = $('#lEmail').value.trim(); if (!EMAIL.test(email)) return void ($('#loginErr').textContent = 'Écris ton e-mail ci-dessus d’abord.');
+    guarded(async () => { await api.resetPassword(email); toast('Si un compte existe, un e-mail vient d’être envoyé.'); });
+  });
+  $('#btnLogout').addEventListener('click', () => guarded(async () => { await api.signOut(); $('#dlgAccount').close(); filter.mine = false; renderChips(); await loadAll(); toast('Déconnecté.'); }));
+  $('#btnMine').addEventListener('click', () => { filter.mine = true; renderChips(); render(); $('#dlgAccount').close(); });
+
+  $('#newPassForm').addEventListener('submit', ev => {
+    ev.preventDefault(); const pw = $('#npPass').value;
+    if (pw.length < 10) return void ($('#npErr').textContent = 'Mot de passe : 10 caractères minimum.');
+    guarded(async () => { await api.updatePassword(pw); $('#npPass').value = ''; $('#dlgNewPass').close(); toast('Mot de passe changé.'); });
+  });
+  api.onAuthChange(ev => { if (ev === 'PASSWORD_RECOVERY') { $('#npErr').textContent = ''; $('#dlgNewPass').showModal(); } else loadAll().catch(() => {}); });
+
+  /* Droits RGPD : export et effacement */
+  $('#btnExport').addEventListener('click', () => guarded(async () => {
+    const data = await api.exportData();
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'mes-donnees-pithiviers.json'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000); toast('Fichier téléchargé.');
+  }));
+  $('#btnDeleteMe').addEventListener('click', () => guarded(async () => {
+    if (!confirm(user.anonymous ? 'Effacer toutes les données liées à ce navigateur (session, votes) ? C’est définitif.' : 'Supprimer ton compte et toutes tes données personnelles ? C’est définitif.')) return;
+    const withReports = confirm('Supprimer aussi tes signalements publiés ?\n\nOK = les supprimer\nAnnuler = les garder, sans aucun lien avec toi (anonymes)');
+    await api.deleteAccount(withReports); $('#dlgAccount').close(); filter.mine = false; renderChips(); await loadAll(); toast('Tes données ont été effacées.');
+  }));
+
+  /* ========= Administration ========= */
+  const repRow = r => `<div class="admin-item"><div><b>${esc(r.title)}</b><span class="meta2">${esc(cats[r.category].label)} · ${esc(r.place)} · ${r.up} 👍 ${r.down} 👎${r.flags ? ` · ${r.flags} abus` : ''}${r.hidden ? ' · masqué' : ''}${r.status === 'resolved' ? ' · réparé' : ''}</span></div>
+    <div class="btns">${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
+      : `<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}
+      <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div></div>`;
+
+  async function renderAdmin() {
+    const flagged = reports.filter(r => r.hidden || r.flags > 0);
+    $('#admFlagCount').textContent = flagged.length ? `(${flagged.length})` : '';
+    $('#adminFlagged').innerHTML = flagged.length ? flagged.map(repRow).join('') : '<span class="hint">Rien à examiner.</span>';
+    const all = reports.filter(r => !flagged.includes(r)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100);
+    $('#adminAll').innerHTML = all.length ? all.map(repRow).join('') : '<span class="hint">Aucun signalement.</span>';
+    try {
+      const users = await api.adminListUsers();
+      $('#adminUsers').innerHTML = users.length ? users.map(u => {
+        const id = isUuid(u.id) ? u.id : '', self = id === user.id;
+        return `<div class="admin-item"><div><b>${esc(u.display_name || 'Sans pseudo')}</b><span class="meta2">${esc(u.email || '')} · ${Number(u.reports_count) || 0} signalement(s)</span></div>
+          <div class="btns"><select data-role="${esc(id)}" aria-label="Rôle"${self ? ' disabled' : ''}><option value="user"${u.role === 'user' ? ' selected' : ''}>Utilisateur</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Administrateur</option></select>
+          ${self ? '' : `<button class="btn small danger" type="button" data-deluser="${esc(id)}">Supprimer</button>`}</div></div>`;
+      }).join('') : '<span class="hint">Aucun compte.</span>';
+    } catch (e) { $('#adminUsers').innerHTML = `<span class="hint">${esc(e.message || 'Liste indisponible.')}</span>`; }
+  }
+  const openAdmin = () => { renderAdmin(); if (!$('#dlgAdmin').open) $('#dlgAdmin').showModal(); };
+  $('#btnAdminOpen').addEventListener('click', openAdmin);
+  $('#btnAdminFromAcc').addEventListener('click', () => { $('#dlgAccount').close(); openAdmin(); });
 
   $('#dlgAdmin').addEventListener('click', ev => {
-    const ok = ev.target.closest('[data-ok]'), del = ev.target.closest('[data-del]');
-    if (!ok && !del) return;
-    if (!auth.isAdmin()) { $('#dlgAdmin').close(); return toast('Session expirée.'); }
-    if (ok) { const e = events.find(x => x.id === ok.dataset.ok); if (e) e.status = 'approved'; }
-    else { events = events.filter(x => x.id !== del.dataset.del); if (selectedId === del.dataset.del) { selectedId = null; setHash(null); } }
-    persist(); renderAdmin(); render();
+    const a = ev.target.closest('[data-adm]'), du = ev.target.closest('[data-deluser]');
+    if (!a && !du) return;
+    guarded(async () => {
+      if (du) {
+        if (!isUuid(du.dataset.deluser) || !confirm('Supprimer ce compte ?')) return;
+        await api.adminDeleteUser(du.dataset.deluser, confirm('Supprimer aussi ses signalements ?\n\nOK = oui, Annuler = les garder (anonymes)'));
+        await loadAll();
+      } else {
+        const id = a.dataset.id, act = a.dataset.adm; if (!isUuid(id)) return;
+        if (act === 'delete') { if (!confirm('Supprimer définitivement ?')) return; await api.deleteReport(id); }
+        else replace(await api.updateReport(id, act === 'hide' ? { hidden: true } : act === 'unhide' ? { hidden: false } : { status: act === 'resolve' ? 'resolved' : 'open' }));
+        await loadAll();
+      }
+      await renderAdmin();
+    });
   });
-  $('#btnLogout').addEventListener('click', () => { auth.logout(); $('#dlgAdmin').close(); toast('Déconnecté.'); });
+  $('#dlgAdmin').addEventListener('change', ev => {
+    const s = ev.target.closest('[data-role]'); if (!s || !isUuid(s.dataset.role)) return;
+    guarded(async () => { await api.adminSetRole(s.dataset.role, s.value === 'admin' ? 'admin' : 'user'); toast('Rôle mis à jour.'); await renderAdmin(); });
+  });
 
   /* ========= Divers ========= */
   document.querySelectorAll('dialog').forEach(d => {
     d.addEventListener('click', ev => { if (ev.target === d || ev.target.closest('[data-close]')) d.close(); });
   });
-  addEventListener('storage', ev => { if (ev.key === config.STORE_KEY) { events = store.load(); render(); } });
+
+  const NOTICE = 'pith_notice_v1';
+  if (!utils.safeGet(localStorage, NOTICE)) $('#notice').hidden = false;
+  $('#noticeOk').addEventListener('click', () => { utils.safeSet(localStorage, NOTICE, '1'); $('#notice').hidden = true; });
 
   function openFromHash() {
-    const m = /^#evt=(.+)$/.exec(location.hash);
-    if (!m) return;
+    const m = /^#r=(.+)$/.exec(location.hash); if (!m) return;
     let id; try { id = decodeURIComponent(m[1]); } catch { return; }
-    if (events.some(e => e.id === id && e.status === 'approved')) select(id);
+    if (isUuid(id) && reports.some(r => r.id === id && !r.hidden)) select(id);
   }
   addEventListener('hashchange', openFromHash);
 
-  renderChips(); render(); layoutSheet(); openFromHash();
+  /* ========= Démarrage ========= */
+  renderChips(); render(); layoutSheet();
+  api.init().then(loadAll).then(openFromHash).catch(e => toast(e && e.message ? e.message : 'Connexion au serveur impossible.'));
 })();

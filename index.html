@@ -3,140 +3,203 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pithiviers · Agenda de la ville</title>
-<meta name="description" content="Agenda collaboratif des sorties et événements à Pithiviers (45300), sur une carte OpenStreetMap.">
+<title>Pithiviers · Signalements</title>
+<meta name="description" content="Signale ce qui est dégradé dans l'espace public à Pithiviers (45300) : trottoirs, éclairage, propreté, mobilier. Sans compte, sur une carte OpenStreetMap.">
 
-<!-- Sécurité : aucun script ni style inline autorisé -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- Sécurité : tout vient du site lui-même (sauf les tuiles de la carte et la base de données).
+     Aucun script, style ou gestionnaire d'événement « inline » n'est autorisé. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://*.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 
 <meta name="theme-color" content="#2f4a3a">
 <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
 <link rel="alternate icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Karla:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="assets/css/fonts.css">
 <link rel="stylesheet" href="assets/css/style.css">
 </head>
 <body>
 
-
-<div id="map" role="application" aria-label="Carte des événements de Pithiviers"></div>
+<div id="map" role="application" aria-label="Carte des signalements de Pithiviers"></div>
 
 <header class="float topbar">
   <div class="brand">
     <img class="logo" src="assets/img/logo.svg" width="38" height="38" alt="">
-    <div><b>Pithiviers</b><small>Agenda des sorties · 45300</small></div>
+    <div><b>Pithiviers</b><small>Signalements de la ville · 45300</small></div>
   </div>
-  <button class="btn primary" id="btnAdd" type="button"><span aria-hidden="true">＋</span><span class="lbl">Proposer un événement</span></button>
-  <button class="btn icon" id="btnAdmin" type="button" aria-label="Espace modération" title="Espace modération"><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="2"/><path d="M7 9V6.500a3 3 0 016 0V9"/></svg></button>
+  <button class="btn primary" id="btnAdd" type="button"><span aria-hidden="true">＋</span><span class="lbl">Signaler un problème</span></button>
+  <button class="btn icon" id="btnAdminOpen" type="button" aria-label="Administration" title="Administration" hidden><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.500l6 2.200v4.600c0 3.700-2.500 6.600-6 8.200-3.500-1.600-6-4.500-6-8.200V4.700z"/><path d="M7.500 10l1.800 1.800 3.200-3.600"/></svg></button>
+  <button class="btn icon" id="btnAccount" type="button" aria-label="Mon compte" title="Mon compte"><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="7" r="3"/><path d="M4 16.500c.8-3 3-4.500 6-4.500s5.200 1.500 6 4.500"/></svg></button>
 </header>
 
-<aside class="float panel" id="panel" aria-label="Liste des événements">
+<aside class="float panel" id="panel" aria-label="Liste des signalements">
   <div class="panel-head">
     <div class="sheet-top" id="sheetTop">
     <div class="grabber" aria-hidden="true"><span></span></div>
     <div class="head-row">
-      <div><h2>À venir</h2><p class="sub" id="count"></p></div>
+      <div><h2>Signalements</h2><p class="sub" id="count"></p></div>
       <div class="head-btns">
-        <button class="btn small" id="btnSurprise" type="button">Surprends-moi</button>
+        <button class="btn small" id="btnLocate" type="button">Autour de moi</button>
       </div>
     </div>
     </div>
-    <div class="strip" id="strip" role="group" aria-label="Choisir un jour"></div>
-    <input class="search" id="search" type="search" placeholder="Rechercher un événement, un lieu…" aria-label="Rechercher" maxlength="60" autocomplete="off">
-    <div class="chips" id="chips" role="group" aria-label="Filtrer par catégorie"></div>
+    <div class="strip three" id="strip" role="group" aria-label="Filtrer par gravité"></div>
+    <input class="search" id="search" type="search" placeholder="Rechercher une rue, un problème…" aria-label="Rechercher" maxlength="60" autocomplete="off">
+    <div class="chips" id="chips" role="group" aria-label="Filtrer par type de problème"></div>
   </div>
   <div class="panel-body" id="list"></div>
+  <nav class="panel-foot" aria-label="Informations légales">
+    <a href="legal/mentions-legales.html">Mentions légales</a>
+    <a href="legal/confidentialite.html">Confidentialité</a>
+    <a href="legal/cgu.html">Conditions</a>
+    <a href="legal/cookies.html">Cookies</a>
+  </nav>
 </aside>
 
 <article class="float card" id="card" aria-live="polite"></article>
 
 <div class="float banner" id="banner" role="status">
-  <span>Clique sur la carte pour placer l'événement</span>
+  <span>Touche la carte pour placer le problème</span>
   <button class="btn small ghost on-dark" id="cancelPick" type="button">Annuler</button>
+</div>
+
+<div class="float notice" id="notice" role="region" aria-label="Information sur le stockage" hidden>
+  <p>Ce site n'utilise <b>aucun traceur publicitaire ni statistique</b>. Il garde seulement sur ton appareil ce qui est nécessaire à son fonctionnement (ta session, pour retrouver tes signalements et voter une seule fois). <a href="legal/cookies.html">En savoir plus</a></p>
+  <button class="btn small primary" id="noticeOk" type="button">J'ai compris</button>
 </div>
 
 <div class="toast" id="toast" role="status"></div>
 
-<!-- Proposer un événement -->
+<!-- Signaler / modifier un problème -->
 <dialog id="dlgForm" aria-labelledby="formTitle">
   <form id="form" class="dlg" autocomplete="off" novalidate>
-    <h2 id="formTitle">Proposer un événement</h2>
-    <p class="lead" id="formLead">Il sera publié après validation par la modération.</p>
-    <div class="field"><label for="fTitle">Titre</label><input id="fTitle" name="title" maxlength="80" required></div>
+    <h2 id="formTitle">Signaler un problème</h2>
+    <p class="lead" id="formLead">Pas besoin de compte. Ton signalement est visible tout de suite par tout le monde.</p>
+    <div class="field"><label for="fTitle">Qu'est-ce qui est dégradé ?</label><input id="fTitle" name="title" maxlength="80" placeholder="Trottoir cassé, lampadaire éteint…" required></div>
     <div class="row">
-      <div class="field"><label for="fCat">Catégorie</label><select id="fCat" name="cat"></select></div>
-      <div class="field"><label for="fPlace">Lieu</label><input id="fPlace" name="place" maxlength="80" placeholder="Place du Martroi…" required></div>
+      <div class="field"><label for="fCat">Type de problème</label><select id="fCat" name="category"></select></div>
+      <div class="field"><label for="fSev">Gravité</label><select id="fSev" name="severity" required></select></div>
     </div>
-    <div class="row">
-      <div class="field"><label for="fDate">Date (ou 1re date)</label><input id="fDate" name="date" type="date" required></div>
-      <div class="field"><label for="fTime">Heure (facultatif)</label><input id="fTime" name="time" type="time"></div>
-    </div>
-    <div class="field"><label for="fOrg">Organisateur (facultatif)</label><input id="fOrg" name="org" maxlength="60" placeholder="Association, mairie…"></div>
-    <div class="field"><label for="fLink">Lien vers le site de l'événement (facultatif)</label><input id="fLink" name="link" type="url" inputmode="url" maxlength="300" placeholder="https://…"></div>
-    <div class="field"><label for="fDesc">Description</label><textarea id="fDesc" name="desc" maxlength="500"></textarea></div>
-    <div class="field"><label for="fPrice">Tarif</label><select id="fPrice" name="price" required><option value="" disabled selected>Choisir…</option><option value="free">Gratuit</option><option value="paid">Payant</option></select></div>
-    <div class="checks">
-      <label class="check"><input type="checkbox" name="recur"> Se répète chaque semaine</label>
-    </div>
+    <div class="field"><label for="fPlace">Lieu ou repère</label><input id="fPlace" name="place" maxlength="80" placeholder="Rue de la République, devant le n°12" required></div>
+    <div class="field"><label for="fDesc">Détails (facultatif)</label><textarea id="fDesc" name="description" maxlength="500" placeholder="Depuis quand ? Qu'est-ce qui est dangereux ?"></textarea></div>
     <div class="field">
       <label>Position sur la carte</label>
       <div class="pick-row">
-        <button class="btn small" id="pickBtn" type="button">📍 Choisir sur la carte</button>
-        <span class="hint" id="pickInfo">Par défaut : centre-ville</span>
+        <button class="btn small" id="pickBtn" type="button">Choisir sur la carte</button>
+        <button class="btn small" id="gpsBtn" type="button">Ma position</button>
+        <span class="hint" id="pickInfo">Aucune position choisie</span>
       </div>
     </div>
+    <p class="hint">Ne mets ni nom de personne, ni numéro de téléphone, ni plaque d'immatriculation. Le signalement est public.</p>
     <div class="hp" aria-hidden="true"><label>Ne pas remplir<input name="website" tabindex="-1" autocomplete="off"></label></div>
     <p class="err" id="formErr" role="alert"></p>
     <div class="actions">
       <button class="btn" type="button" data-close>Annuler</button>
-      <button class="btn primary" type="submit">Envoyer</button>
+      <button class="btn primary" type="submit" id="formSubmit">Envoyer</button>
     </div>
   </form>
 </dialog>
 
-<!-- Connexion modération -->
-<dialog id="dlgLogin" aria-labelledby="loginTitle">
-  <form id="loginForm" class="dlg" autocomplete="off" novalidate>
-    <h2 id="loginTitle">Espace modération</h2>
-    <p class="lead">Réservé aux organisateurs.</p>
-    <div class="field"><label for="lPass">Mot de passe</label><input id="lPass" type="password" maxlength="64" autocomplete="off"></div>
-    <p class="err" id="loginErr" role="alert"></p>
-    <div class="actions">
-      <button class="btn" type="button" data-close>Fermer</button>
-      <button class="btn primary" type="submit">Se connecter</button>
-    </div>
-  </form>
-</dialog>
-
-<!-- Panneau modération -->
-<dialog id="dlgAdmin" aria-labelledby="adminTitle">
+<!-- Déjà signalé ici ? -->
+<dialog id="dlgDup" aria-labelledby="dupTitle">
   <div class="dlg">
-    <h2 id="adminTitle">Modération</h2>
-    <p class="lead">Valide ou supprime les événements.</p>
-    <h3 class="sect">En attente</h3>
-    <div class="admin-list" id="adminPending"></div>
-    <h3 class="sect">Publiés</h3>
-    <div class="admin-list" id="adminLive"></div>
+    <h2 id="dupTitle">Déjà signalé ici ?</h2>
+    <p class="lead">Un signalement existe tout près. C'est peut-être le même problème : dans ce cas, confirme-le plutôt que d'en créer un second, ça renforce sa fiabilité.</p>
+    <div class="admin-list" id="dupList"></div>
     <div class="actions">
-      <button class="btn" type="button" id="btnLogout">Se déconnecter</button>
-      <button class="btn primary" type="button" data-close>Fermer</button>
+      <button class="btn" type="button" id="dupCancel">Retour</button>
+      <button class="btn primary" type="button" id="dupNew">Ce n'est pas pareil : créer le mien</button>
     </div>
   </div>
 </dialog>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<!-- Mon compte (facultatif) -->
+<dialog id="dlgAccount" aria-labelledby="accTitle">
+  <div class="dlg">
+    <h2 id="accTitle">Mon compte</h2>
+
+    <div id="accGuest">
+      <p class="lead">Tu n'as <b>pas besoin de compte</b> pour signaler ou voter. Un compte sert seulement à retrouver tes signalements sur tous tes appareils.</p>
+      <div class="tabs" role="tablist">
+        <button class="chip" type="button" role="tab" id="tabSignup" aria-pressed="true">Créer un compte</button>
+        <button class="chip" type="button" role="tab" id="tabLogin" aria-pressed="false">Se connecter</button>
+      </div>
+
+      <form id="signupForm" autocomplete="off" novalidate>
+        <div class="field"><label for="sName">Pseudo (facultatif, jamais affiché publiquement)</label><input id="sName" maxlength="40" autocomplete="nickname"></div>
+        <div class="field"><label for="sEmail">E-mail</label><input id="sEmail" type="email" maxlength="254" autocomplete="email" required></div>
+        <div class="field"><label for="sPass">Mot de passe (10 caractères minimum)</label><input id="sPass" type="password" maxlength="72" autocomplete="new-password" required></div>
+        <label class="check"><input type="checkbox" id="sTerms"> <span>J'ai lu et j'accepte les <a href="legal/cgu.html" target="_blank" rel="noopener">conditions d'utilisation</a> et la <a href="legal/confidentialite.html" target="_blank" rel="noopener">politique de confidentialité</a>.</span></label>
+        <p class="err" id="signupErr" role="alert"></p>
+        <div class="actions"><button class="btn primary" type="submit">Créer mon compte</button></div>
+      </form>
+
+      <form id="loginForm" autocomplete="off" novalidate hidden>
+        <div class="field"><label for="lEmail">E-mail</label><input id="lEmail" type="email" maxlength="254" autocomplete="email" required></div>
+        <div class="field"><label for="lPass">Mot de passe</label><input id="lPass" type="password" maxlength="72" autocomplete="current-password" required></div>
+        <p class="hint">Les signalements faits avant la connexion, sur cet appareil, ne sont pas rattachés au compte.</p>
+        <p class="err" id="loginErr" role="alert"></p>
+        <div class="actions">
+          <button class="btn ghost" type="button" id="btnForgot">Mot de passe oublié</button>
+          <button class="btn primary" type="submit">Se connecter</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="accUser" hidden>
+      <p class="lead" id="accInfo"></p>
+      <div class="actions left">
+        <button class="btn" type="button" id="btnMine">Voir mes signalements</button>
+        <button class="btn" type="button" id="btnAdminFromAcc" hidden>Administration</button>
+        <button class="btn" type="button" id="btnLogout">Se déconnecter</button>
+      </div>
+    </div>
+
+    <h3 class="sect">Mes données</h3>
+    <p class="hint">Tu peux à tout moment télécharger ou effacer ce que le site conserve te concernant.</p>
+    <div class="actions left">
+      <button class="btn small" type="button" id="btnExport">Télécharger mes données</button>
+      <button class="btn small danger" type="button" id="btnDeleteMe">Effacer mes données</button>
+    </div>
+    <p class="err" id="accErr" role="alert"></p>
+    <div class="actions"><button class="btn primary" type="button" data-close>Fermer</button></div>
+  </div>
+</dialog>
+
+<!-- Nouveau mot de passe (lien reçu par e-mail) -->
+<dialog id="dlgNewPass" aria-labelledby="npTitle">
+  <form id="newPassForm" class="dlg" autocomplete="off" novalidate>
+    <h2 id="npTitle">Nouveau mot de passe</h2>
+    <div class="field"><label for="npPass">Mot de passe (10 caractères minimum)</label><input id="npPass" type="password" maxlength="72" autocomplete="new-password" required></div>
+    <p class="err" id="npErr" role="alert"></p>
+    <div class="actions"><button class="btn primary" type="submit">Enregistrer</button></div>
+  </form>
+</dialog>
+
+<!-- Administration -->
+<dialog id="dlgAdmin" aria-labelledby="adminTitle">
+  <div class="dlg">
+    <h2 id="adminTitle">Administration</h2>
+    <p class="lead">Tu vois tout et tu peux tout gérer.</p>
+    <h3 class="sect">À examiner <span class="hint" id="admFlagCount"></span></h3>
+    <div class="admin-list" id="adminFlagged"></div>
+    <h3 class="sect">Tous les signalements</h3>
+    <div class="admin-list" id="adminAll"></div>
+    <h3 class="sect">Utilisateurs avec compte</h3>
+    <div class="admin-list" id="adminUsers"></div>
+    <div class="actions"><button class="btn primary" type="button" data-close>Fermer</button></div>
+  </div>
+</dialog>
+
+<script src="assets/vendor/leaflet/leaflet.js"></script>
+<script src="assets/vendor/supabase/supabase.js"></script>
 <script src="assets/js/config.js"></script>
 <script src="assets/js/utils.js"></script>
-<script src="assets/js/seed.js"></script>
-<script src="assets/js/store.js"></script>
-<script src="assets/js/auth.js"></script>
-<script src="assets/js/ics.js"></script>
+<script src="assets/js/model.js"></script>
+<script src="assets/js/api-local.js"></script>
+<script src="assets/js/api-supabase.js"></script>
+<script src="assets/js/api.js"></script>
 <script src="assets/js/app.js"></script>
 </body>
 </html>

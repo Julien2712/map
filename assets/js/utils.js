@@ -6,7 +6,16 @@ Pith.utils = (() => {
   const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
   const todayISO = () => iso(new Date());
   const esc = s => String(s).replace(/[&<>"'`]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
-  const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16)));
+  const isUuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+  const ago = iso => {
+    const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    if (s < 90) return 'à l\u2019instant';
+    if (s < 3600) return `il y a ${Math.round(s / 60)} min`;
+    if (s < 86400) return `il y a ${Math.round(s / 3600)} h`;
+    if (s < 86400 * 30) { const d = Math.round(s / 86400); return `il y a ${d} jour${d > 1 ? 's' : ''}`; }
+    return 'le ' + new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  };
   const fmtDate = (d, opts) => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', opts);
   const safeGet = (s, k) => { try { return s.getItem(k); } catch { return null; } };
   const safeSet = (s, k, v) => { try { s.setItem(k, v); } catch { /* stockage indisponible */ } };
@@ -31,5 +40,5 @@ Pith.utils = (() => {
     clearTimeout(timer); timer = setTimeout(() => t.classList.remove('show'), 3500);
   }
 
-  return { $, iso, addDays, todayISO, esc, uid, fmtDate, safeGet, safeSet, safeDel, distance, sha256, toast };
+  return { $, iso, addDays, todayISO, esc, uid, isUuid, ago, fmtDate, safeGet, safeSet, safeDel, distance, sha256, toast };
 })();
