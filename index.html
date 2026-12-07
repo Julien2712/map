@@ -91,13 +91,12 @@
     <div class="field"><label for="fPlace">Lieu ou repère</label><input id="fPlace" name="place" maxlength="80" placeholder="Rue de la République, devant le n°12" required></div>
     <div class="field"><label for="fDesc">Détails (facultatif)</label><textarea id="fDesc" name="description" maxlength="500" placeholder="Depuis quand ? Qu'est-ce qui est dangereux ?"></textarea></div>
     <div class="field">
-      <label for="fPhoto">Photo (facultatif)</label>
+      <label for="fPhoto">Photos (facultatif, 4 maximum)</label>
       <div class="photo-row">
-        <input id="fPhoto" type="file" accept="image/*" class="file">
-        <button class="btn small ghost" type="button" id="photoDel" hidden>Retirer la photo</button>
+        <input id="fPhoto" type="file" accept="image/*" multiple class="file">
       </div>
-      <img id="photoPrev" class="photo-prev" alt="Aperçu de la photo" hidden>
-      <p class="hint">Pas de visage, de plaque d'immatriculation ni de personne reconnaissable. Ta photo sera visible par tous après un contrôle rapide par un administrateur ; elle est réduite et ses données cachées (GPS, appareil) sont supprimées.</p>
+      <div id="photoGrid" class="photo-grid" aria-live="polite"></div>
+      <p class="hint">Pas de visage, de plaque d'immatriculation ni de personne reconnaissable. Tes photos seront visibles par tous après un contrôle rapide par un administrateur ; elles sont réduites et ses données cachées (GPS, appareil) sont supprimées.</p>
     </div>
     <div class="field">
       <label>Position sur la carte</label>
@@ -265,6 +264,11 @@
 </dialog>
 
 <!-- Aide au premier lancement -->
+<dialog id="dlgPhoto" class="dlg-photo" aria-label="Photo en grand">
+  <button class="legal-x" type="button" data-close aria-label="Fermer">×</button>
+  <img id="bigPhoto" alt="Photo du problème signalé" referrerpolicy="no-referrer">
+</dialog>
+
 <dialog id="dlgLegal" class="dlg-legal" aria-label="Informations légales">
   <button class="legal-x" type="button" data-close aria-label="Fermer">×</button>
   <div class="legal-body" id="legalBody" tabindex="-1"></div>

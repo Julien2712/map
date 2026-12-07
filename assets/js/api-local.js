@@ -23,7 +23,14 @@ Pith.backends.local = (() => {
     ], owners: {}, votes: {}, flags: {}, me: { id: utils.uid(), anonymous: true, email: null, role: null, name: null }, users: [] };
   }
   let db;
-  function load() { try { db = JSON.parse(utils.safeGet(localStorage, KEY) || 'null'); } catch { db = null; } if (!db || !Array.isArray(db.reports)) db = seed(); }
+  function load() { try { db = JSON.parse(utils.safeGet(localStorage, KEY) || 'null'); } catch { db = null; } if (!db || !Array.isArray(db.reports)) db = seed(); purge(); }
+  /* Comme en base : un signalement réparé est supprimé 24 h plus tard. */
+  function purge() {
+    const limit = Date.now() - 864e5;
+    const gone = db.reports.filter(r => r.status === 'resolved' && r.resolved_at && new Date(r.resolved_at).getTime() < limit).map(r => r.id);
+    if (gone.length) { db.reports = db.reports.filter(r => !gone.includes(r.id)); gone.forEach(id => { delete db.owners[id]; delete db.votes[id]; delete db.flags[id]; }); }
+  }
+  const stamp = (r, before) => { if (r.status === 'resolved' && before !== 'resolved') r.resolved_at = new Date().toISOString(); else if (r.status !== 'resolved') r.resolved_at = null; };
   const save = () => utils.safeSet(localStorage, KEY, JSON.stringify(db));
   const emit = ev => listeners.forEach(f => f(ev));
   const me = () => db.me;
@@ -34,14 +41,20 @@ Pith.backends.local = (() => {
     const votes = Object.values(db.votes[r.id] || {});
     r.up_count = votes.filter(v => v === 1).length; r.down_count = votes.filter(v => v === -1).length;
     if (r.resolved_by !== 'admin') {
+      const before = r.status;
       if (r.down_count >= 3 && r.down_count - r.up_count >= 3) { r.status = 'resolved'; r.resolved_by = 'votes'; }
       else if (r.resolved_by === 'votes') { r.status = 'open'; r.resolved_by = null; }
+      stamp(r, before);
     }
   }
   const visible = r => !r.hidden || db.owners[r.id] === me().id || isAdmin();
   const dist = (a, b) => utils.distance([a.lat, a.lng], [b.lat, b.lng]);
   // Une photo n'est montrée que si elle est validée, ou si c'est celle de l'auteur / de l'admin.
-  const out = r => { const c = { ...r }; if (!(r.photo_approved || db.owners[r.id] === me().id || isAdmin())) delete c.photo; return model.fromRow(c); };
+  const out = r => {
+    const mine = db.owners[r.id] === me().id || isAdmin();
+    const c = { ...r, photos: (r.photos || []).filter(p => p.approved || mine).map(p => ({ id: p.id, photo: p.photo, approved: p.approved })) };
+    return model.fromRow(c);
+  };
   const guard = ok => { if (!ok) throw new Error('Action non autorisée.'); };
 
   return {
@@ -59,14 +72,21 @@ Pith.backends.local = (() => {
     async uploadPhoto(blob) {
       return new Promise((ok, ko) => { const f = new FileReader(); f.onload = () => ok(String(f.result)); f.onerror = () => ko(new Error('Lecture de la photo impossible.')); f.readAsDataURL(blob); });
     },
-    async setPhoto(id, ref) {
+    async addPhoto(id, ref) {
       const r = find(id); guard(r && (db.owners[id] === me().id || isAdmin()));
-      if (ref) { r.photo = ref; r.photo_approved = isAdmin(); } else { delete r.photo; delete r.photo_approved; }
+      r.photos = r.photos || []; if (r.photos.length >= 4) throw new Error('Quatre photos maximum par signalement.');
+      r.photos.push({ id: utils.uid(), photo: ref, approved: isAdmin() });
       save(); return out(r);
     },
-    async adminPhotoDecision(id, approve) {
+    async removePhoto(id, photoId) {
+      const r = find(id); guard(r && (db.owners[id] === me().id || isAdmin()));
+      r.photos = (r.photos || []).filter(p => p.id !== photoId);
+      save(); return out(r);
+    },
+    async adminPhotoDecision(id, photoId, approve) {
       const r = find(id); guard(r && isAdmin());
-      if (approve) r.photo_approved = true; else { delete r.photo; delete r.photo_approved; }
+      if (approve) { const p = (r.photos || []).find(x => x.id === photoId); if (p) p.approved = true; }
+      else r.photos = (r.photos || []).filter(p => p.id !== photoId);
       save(); return out(r);
     },
     async createReport(d) {
@@ -81,7 +101,7 @@ Pith.backends.local = (() => {
       const r = find(id); guard(r && (db.owners[id] === me().id || isAdmin()));
       for (const k of ['title', 'category', 'severity', 'place', 'description', 'lat', 'lng']) if (k in patch) r[k] = patch[k];
       if (isAdmin()) {
-        if ('status' in patch && patch.status !== r.status) { r.status = patch.status; r.resolved_by = patch.status === 'resolved' ? 'admin' : null; }
+        if ('status' in patch && patch.status !== r.status) { const before = r.status; r.status = patch.status; r.resolved_by = patch.status === 'resolved' ? 'admin' : null; stamp(r, before); }
         if ('hidden' in patch) { if (r.hidden && !patch.hidden) { delete db.flags[id]; r.flag_count = 0; } r.hidden = !!patch.hidden; }
       }
       r.updated_at = new Date().toISOString(); save(); return out(r);

@@ -405,3 +405,24 @@ input[type=file]::file-selector-button{border:1px solid var(--line);background:v
 input[type=file]::file-selector-button:hover{background:var(--paper-2)}
 
 .flagtag{color:var(--danger);font-weight:700}
+
+img.photo,.photo-item img{cursor:zoom-in}
+.dlg-photo{width:min(960px,calc(100% - 24px));height:auto;max-height:calc(100% - 24px);background:#111;border-color:#111;display:none;overflow:hidden}
+.dlg-photo[open]{display:flex;align-items:center;justify-content:center}
+.dlg-photo img{display:block;max-width:100%;max-height:calc(100vh - 48px);width:auto;height:auto;object-fit:contain}
+.dlg-photo .legal-x{background:rgba(0,0,0,.55);color:#fff;border-color:rgba(255,255,255,.35)}
+
+/* Plusieurs photos */
+.gallery{display:grid;gap:6px;margin:0 0 10px}
+.gallery.n2,.gallery.n4{grid-template-columns:1fr 1fr}
+.gallery.n3{grid-template-columns:1fr 1fr}
+.gallery.n3 .photo-wrap:first-child{grid-column:1 / -1}
+.gallery .photo{max-height:200px;height:100%}
+.gallery:not(.n1) .photo{max-height:110px;height:110px}
+.gallery.n3 .photo-wrap:first-child .photo{max-height:150px;height:150px}
+.gallery .photo-pending{left:6px;right:auto;bottom:6px;padding:2px 8px;font-size:11px}
+.photo-grid{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+.pg-item{position:relative;width:76px;height:76px}
+.pg-item img{width:100%;height:100%;object-fit:cover;border-radius:10px;display:block}
+.pg-x{position:absolute;top:-7px;right:-7px;width:24px;height:24px;border-radius:50%;border:1px solid var(--line);background:var(--white);color:var(--danger);font-size:16px;line-height:1;cursor:pointer;padding:0}
+.pg-count{margin:0 0 0 4px}

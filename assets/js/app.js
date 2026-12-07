@@ -7,8 +7,9 @@
 
   let reports = [], myIds = new Set(), myVotes = new Map(), myFlags = new Set(), user = { id: '', anonymous: true, email: null, role: null };
   let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, openedAt = 0, editingId = null, pending = null, busy = false;
-  let photoBlob = null, photoObjUrl = '', photoRemoved = false, photoBusy = false;
-  const filter = { cats: new Set(), sev: null, mine: false, resolved: false, q: '', sort: 'prio' };
+  const MAX_PHOTOS = 4;
+  let newPhotos = [], keptPhotos = [], photoBusy = false;          // photos à envoyer / déjà en ligne (modification)
+  const filter = { cats: new Set(), sev: null, mine: false, q: '', sort: 'prio' };
   const isAdmin = () => user.role === 'admin';
 
   /* ========= Icônes (SVG simples) ========= */
@@ -53,7 +54,7 @@
     const q = filter.q.toLowerCase();
     return reports
       .filter(r => !r.hidden)
-      .filter(r => filter.resolved || r.status === 'open')
+      .filter(r => r.status === 'open')
       .filter(r => !filter.cats.size || filter.cats.has(r.category))
       .filter(r => !filter.mine || myIds.has(r.id))
       .filter(r => !q || (r.title + ' ' + r.place + ' ' + r.description).toLowerCase().includes(q))
@@ -66,8 +67,7 @@
     $('#chips').innerHTML = Object.entries(cats).map(([k, c]) =>
       `<button type="button" class="chip cat-${k}" data-cat="${k}" aria-pressed="${filter.cats.has(k)}"><i></i>${esc(c.label)}</button>`).join('')
       + '<span class="sep" aria-hidden="true"></span>'
-      + `<button type="button" class="chip tog" data-tog="mine" aria-pressed="${filter.mine}">Mes signalements</button>`
-      + `<button type="button" class="chip tog" data-tog="resolved" aria-pressed="${filter.resolved}">Voir les réparés</button>`;
+      + `<button type="button" class="chip tog" data-tog="mine" aria-pressed="${filter.mine}">Mes signalements</button>`;
     $('#fCat').innerHTML = Object.entries(cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
     $('#fSev').innerHTML = '<option value="" disabled selected>Choisir…</option>'
       + Object.entries(severities).map(([k, s]) => `<option value="${k}">${esc(s.label)} · ${esc(s.hint)}</option>`).join('');
@@ -82,13 +82,14 @@
     }).join('');
   }
 
+  const purgeIn = r => { const t = r.resolvedAt ? new Date(r.resolvedAt).getTime() : NaN; return isNaN(t) ? 24 : Math.max(1, Math.ceil((t + 864e5 - Date.now()) / 36e5)); };
   const sevTag = r => r.status === 'resolved'
     ? '<span class="state-tag">Réparé</span>'
     : `<span class="sev-tag sev-${r.severity}">${esc(severities[r.severity].label)}</span>`;
 
   function renderList() {
     const list = visible(), n = list.length;
-    $('#count').textContent = `${n} signalement${n > 1 ? 's' : ''}${filter.resolved ? '' : ' ouvert' + (n > 1 ? 's' : '')}`;
+    $('#count').textContent = `${n} signalement${n > 1 ? 's' : ''}${' ouvert' + (n > 1 ? 's' : '')}`;
     $('#list').innerHTML = n ? list.map(r =>
       `<button type="button" class="evt cat-${r.category}${r.status === 'resolved' ? ' resolved' : ''}" data-id="${esc(r.id)}" aria-current="${r.id === selectedId}">
         <div class="date-badge"><b>${r.up}</b><span>avis</span></div>
@@ -122,6 +123,13 @@
   }
   map.on('zoomend', renderMarkers);
 
+  /* Galerie : jusqu'à 4 photos, chacune cliquable pour l'agrandir. */
+  const gallery = r => {
+    if (!r.photos.length) return '';
+    const pending = r.photos.filter(p => !p.approved).length;
+    return `<div class="gallery n${r.photos.length}">${r.photos.map((p, i) => `<div class="photo-wrap"><img class="photo" src="${esc(p.url)}" alt="Photo ${i + 1} sur ${r.photos.length} du problème signalé" loading="lazy" referrerpolicy="no-referrer">${p.approved ? '' : '<span class="photo-pending">En attente</span>'}</div>`).join('')}</div>`
+      + (pending ? `<p class="hint">${pending > 1 ? pending + ' photos en attente' : '1 photo en attente'} de validation (visible${pending > 1 ? 's' : ''} par toi seulement).</p>` : '');
+  };
   function renderCard() {
     const r = reports.find(x => x.id === selectedId && !x.hidden);
     const card = $('#card');
@@ -130,7 +138,7 @@
     const c = cats[r.category], conf = model.confidence(r), mine = myIds.has(r.id), v = myVotes.get(r.id) || 0;
     card.className = `float card cat-${r.category}`;
     const state = r.status === 'resolved'
-      ? `<p class="banner-state">${r.resolvedBy === 'admin' ? 'Marqué comme réparé par l’administration.' : 'Probablement réparé : plusieurs personnes disent que ce n’est plus le cas.'}</p>` : '';
+      ? `<p class="banner-state">${r.resolvedBy === 'admin' ? 'Marqué comme réparé par l’administration.' : 'Probablement réparé : plusieurs personnes disent que ce n’est plus le cas.'} Il sera supprimé automatiquement dans ${purgeIn(r)} h.</p>` : '';
     card.innerHTML = `<div class="card-band"></div><div class="card-inner">
       <button class="btn small icon close" type="button" data-act="close" aria-label="Fermer la fiche">✕</button>
       <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag(r)}</div>
@@ -140,7 +148,7 @@
         <span>${ico.cal}<span>Signalé ${esc(ago(r.createdAt))}</span></span>
       </div>
       ${state}
-      ${r.photoUrl ? `<div class="photo-wrap"><img class="photo" src="${esc(r.photoUrl)}" alt="Photo du problème signalé" loading="lazy" referrerpolicy="no-referrer">${r.photoApproved ? '' : '<span class="photo-pending">Photo en attente de validation (visible par toi seulement)</span>'}</div>` : ''}
+      ${gallery(r)}
       <div class="trust">
         <div class="trust-head"><span>Indice de confiance</span><b>${esc(r.status === 'resolved' ? 'Réparé ?' : conf.label)}</b></div>
         <div class="meter l${conf.level}${r.status === 'resolved' ? ' resolved' : ''}"><i class="on"></i><i${conf.level >= 2 ? ' class="on"' : ''}></i><i${conf.level >= 3 ? ' class="on"' : ''}></i></div>
@@ -326,39 +334,47 @@
       $('#fTitle').value = r.title; $('#fCat').value = r.category; $('#fSev').value = String(r.severity);
       $('#fPlace').value = r.place; $('#fDesc').value = r.description; pickedLatLng = L.latLng(r.lat, r.lng);
     } else pickedLatLng = null;
-    clearPhoto(); photoRemoved = false;
-    if (r && r.photoUrl) { $('#photoPrev').src = r.photoUrl; $('#photoPrev').hidden = false; $('#photoDel').hidden = false; }
+    clearPhoto(); keptPhotos = r ? r.photos.map(p => ({ ...p })) : []; drawPhotos();
     showPicked(); openedAt = Date.now(); $('#dlgForm').showModal(); $('#fTitle').focus();
   }
   $('#btnAdd').addEventListener('click', () => openForm(null));
 
   function clearPhoto() {
-    if (photoObjUrl) URL.revokeObjectURL(photoObjUrl);
-    photoBlob = null; photoObjUrl = ''; $('#fPhoto').value = '';
-    $('#photoPrev').hidden = true; $('#photoPrev').removeAttribute('src'); $('#photoDel').hidden = true;
+    newPhotos.forEach(p => URL.revokeObjectURL(p.url)); newPhotos = []; keptPhotos = []; $('#fPhoto').value = ''; drawPhotos();
   }
-  $('#fPhoto').addEventListener('change', async ev => {
-    const f = ev.target.files && ev.target.files[0]; if (!f) return;
-    photoBusy = true; $('#formErr').textContent = '';
-    try {
-      const blob = await utils.compressImage(f);
-      clearPhoto(); photoBlob = blob; photoRemoved = false; photoObjUrl = URL.createObjectURL(blob);
-      $('#photoPrev').src = photoObjUrl; $('#photoPrev').hidden = false; $('#photoDel').hidden = false;
-    } catch (e) { clearPhoto(); $('#formErr').textContent = e.message; }
-    finally { photoBusy = false; }
+  function drawPhotos() {
+    const all = [...keptPhotos.map(p => ({ url: p.url, k: 'old', id: p.id })), ...newPhotos.map((p, i) => ({ url: p.url, k: 'new', id: String(i) }))];
+    $('#photoGrid').innerHTML = all.map((p, i) => `<div class="pg-item"><img src="${esc(p.url)}" alt="Aperçu de la photo ${i + 1}"><button type="button" class="pg-x" data-rm="${p.k}" data-pid="${esc(p.id)}" aria-label="Retirer la photo ${i + 1}">×</button></div>`).join('')
+      + (all.length ? `<span class="hint pg-count">${all.length} / ${MAX_PHOTOS}</span>` : '');
+    $('#fPhoto').disabled = all.length >= MAX_PHOTOS;
+  }
+  $('#photoGrid').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-rm]'); if (!b) return;
+    if (b.dataset.rm === 'old') keptPhotos = keptPhotos.filter(p => p.id !== b.dataset.pid);
+    else { const i = Number(b.dataset.pid); if (newPhotos[i]) { URL.revokeObjectURL(newPhotos[i].url); newPhotos.splice(i, 1); } }
+    drawPhotos();
   });
-  $('#photoDel').addEventListener('click', () => { clearPhoto(); photoRemoved = !!editingId; });
+  $('#fPhoto').addEventListener('change', async ev => {
+    const files = [...(ev.target.files || [])]; ev.target.value = ''; if (!files.length) return;
+    const room = MAX_PHOTOS - keptPhotos.length - newPhotos.length;
+    photoBusy = true; $('#formErr').textContent = files.length > room ? `Quatre photos au maximum : seules ${room} ont été gardées.` : '';
+    try {
+      for (const f of files.slice(0, Math.max(0, room))) { const blob = await utils.compressImage(f); newPhotos.push({ blob, url: URL.createObjectURL(blob) }); }
+    } catch (e) { $('#formErr').textContent = e.message; }
+    finally { photoBusy = false; drawPhotos(); }
+  });
 
   async function persist(data) {
-    const blob = photoBlob, removed = editingId && photoRemoved, wasEdit = !!editingId;
+    const blobs = newPhotos.map(p => p.blob), wasEdit = !!editingId;
+    const removed = wasEdit ? (reports.find(x => x.id === editingId)?.photos || []).filter(p => !keptPhotos.some(k => k.id === p.id)).map(p => p.id) : [];
     let r = wasEdit ? await api.updateReport(editingId, data) : await api.createReport(data);
     replace(r); if (!wasEdit) { myIds.add(r.id); myVotes.set(r.id, 1); }
     closeAll();
-    let msg = wasEdit ? 'Modifications enregistrées.' : 'Merci ! Ton signalement est en ligne.';
-    try {                                                                          // la photo est envoyée après : un échec ne perd pas le signalement
-      if (blob) { r = await api.setPhoto(r.id, await api.uploadPhoto(blob)); replace(r); msg += ' La photo sera visible après validation.'; }
-      else if (removed) { r = await api.setPhoto(r.id, null); replace(r); }
-    } catch (e) { msg = 'Signalement publié, mais la photo n’a pas pu être envoyée : ' + (e.message || 'erreur'); }
+    let msg = wasEdit ? 'Modifications enregistrées.' : 'Merci ! Ton signalement est en ligne.', failed = 0;
+    for (const id of removed) { try { r = await api.removePhoto(r.id, id); replace(r); } catch { failed++; } }   // les photos sont traitées après : un échec ne perd pas le signalement
+    for (const blob of blobs) { try { r = await api.addPhoto(r.id, await api.uploadPhoto(blob)); replace(r); } catch (e) { failed++; } }
+    if (blobs.length && failed < blobs.length) msg += blobs.length > 1 ? ' Les photos seront visibles après validation.' : ' La photo sera visible après validation.';
+    if (failed) msg += ` ${failed} photo${failed > 1 ? 's n’ont' : ' n’a'} pas pu être envoyée${failed > 1 ? 's' : ''} ou retirée${failed > 1 ? 's' : ''}.`;
     toast(msg); select(r.id);
   }
   const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); clearPhoto(); pickedLatLng = null; showPicked(); };
@@ -541,7 +557,7 @@
   }));
 
   /* ========= Administration ========= */
-  const repRow = r => `<div class="admin-item"><div><b>${esc(r.title)}</b><span class="meta2">${esc(cats[r.category].label)} · ${esc(r.place)} · ${r.up} 👍 ${r.down} 👎${r.flags ? ` · <b class="flagtag">⚠ ${r.flags} alerte${r.flags > 1 ? 's' : ''} d’abus</b>` : ''}${r.hidden ? ' · masqué' : ''}${r.status === 'resolved' ? ' · réparé' : ''}</span></div>
+  const repRow = r => `<div class="admin-item"><div><b>${esc(r.title)}</b><span class="meta2">${esc(cats[r.category].label)} · ${esc(r.place)} · ${r.up} 👍 ${r.down} 👎${r.flags ? ` · <b class="flagtag">⚠ ${r.flags} alerte${r.flags > 1 ? 's' : ''} d’abus</b>` : ''}${r.hidden ? ' · masqué' : ''}${r.status === 'resolved' ? ` · réparé (suppression auto dans ${purgeIn(r)} h)` : ''}</span></div>
     <div class="btns">${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
       : `<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}
       <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div></div>`;
@@ -579,7 +595,7 @@
   addEventListener('afterprint', () => { document.body.classList.remove('printing'); $('#printSheet').innerHTML = ''; });
   $('#btnCsv').addEventListener('click', () => {
     const head = ['id', 'titre', 'type', 'gravite', 'lieu', 'description', 'latitude', 'longitude', 'avis_confirmes', 'avis_infirmes', 'abus', 'statut', 'masque', 'photo', 'cree_le'];
-    const rows = reports.map(r => [r.id, r.title, cats[r.category].label, severities[r.severity].label, r.place, r.description, r.lat, r.lng, r.up, r.down, r.flags, r.status === 'resolved' ? 'réparé' : 'ouvert', r.hidden ? 'oui' : 'non', r.photoUrl ? (r.photoApproved ? 'validée' : 'en attente') : 'non', r.createdAt]);
+    const rows = reports.map(r => [r.id, r.title, cats[r.category].label, severities[r.severity].label, r.place, r.description, r.lat, r.lng, r.up, r.down, r.flags, r.status === 'resolved' ? 'réparé' : 'ouvert', r.hidden ? 'oui' : 'non', r.photos.length ? `${r.photos.filter(p => p.approved).length} validée(s), ${r.photos.filter(p => !p.approved).length} en attente` : 'non', r.createdAt]);
     const csv = '\ufeff' + [head, ...rows].map(l => l.map(csvCell).join(';')).join('\r\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a'); a.href = url; a.download = 'signalements-pithiviers.csv'; document.body.appendChild(a); a.click(); a.remove();
@@ -588,11 +604,12 @@
 
   async function renderAdmin() {
     renderStats();
-    const pend = reports.filter(r => r.photoUrl && !r.photoApproved);
+    const pend = reports.flatMap(r => r.photos.filter(p => !p.approved).map(p => ({ r, p })));
     $('#admPhotoCount').textContent = pend.length ? `(${pend.length})` : '';
-    $('#adminPhotos').innerHTML = pend.length ? pend.map(r => `<div class="admin-item photo-item"><img src="${esc(r.photoUrl)}" alt="Photo à valider" loading="lazy" referrerpolicy="no-referrer">
-      <div><b>${esc(r.title)}</b><span class="meta2">${esc(r.place)}</span></div>
-      <div class="btns"><button class="btn small primary" type="button" data-ph="ok" data-id="${esc(r.id)}">Valider</button><button class="btn small danger" type="button" data-ph="no" data-id="${esc(r.id)}">Refuser</button></div></div>`).join('') : '<span class="hint">Aucune photo en attente.</span>';
+    $('#adminPhotos').innerHTML = pend.length ? pend.map(({ r, p }) => `<div class="admin-item photo-item"><img class="photo" src="${esc(p.url)}" alt="Photo à valider" loading="lazy" referrerpolicy="no-referrer">
+      <div><b>${esc(r.title)}</b><span class="meta2">${esc(r.place)} · ${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}</span></div>
+      <div class="btns"><button class="btn small primary" type="button" data-ph="ok" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Valider</button><button class="btn small danger" type="button" data-ph="no" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Refuser</button></div></div>`).join('')
+      : '<span class="hint">Aucune photo en attente.</span>';
     const flagged = reports.filter(r => r.hidden || r.flags > 0);
     $('#admFlagCount').textContent = flagged.length ? `(${flagged.length})` : '';
     $('#adminFlagged').innerHTML = flagged.length ? flagged.map(repRow).join('') : '<span class="hint">Rien à examiner : aucune alerte d’abus pour le moment.</span>';
@@ -615,8 +632,8 @@
   $('#dlgAdmin').addEventListener('click', ev => {
     const ph = ev.target.closest('[data-ph]');
     if (ph) {
-      const id = ph.dataset.id; if (!isUuid(id)) return;
-      return void guarded(async () => { replace(await api.adminPhotoDecision(id, ph.dataset.ph === 'ok')); render(); await renderAdmin(); toast(ph.dataset.ph === 'ok' ? 'Photo validée.' : 'Photo refusée et supprimée.'); });
+      const id = ph.dataset.id, pid = ph.dataset.pid; if (!isUuid(id) || !isUuid(pid)) return;
+      return void guarded(async () => { replace(await api.adminPhotoDecision(id, pid, ph.dataset.ph === 'ok')); render(); await renderAdmin(); toast(ph.dataset.ph === 'ok' ? 'Photo validée.' : 'Photo refusée et supprimée.'); });
     }
     const a = ev.target.closest('[data-adm]'), du = ev.target.closest('[data-deluser]');
     if (!a && !du) return;
@@ -643,6 +660,15 @@
   document.querySelectorAll('dialog').forEach(d => {
     d.addEventListener('click', ev => { if (ev.target === d || ev.target.closest('[data-close]')) d.close(); });
   });
+
+  /* ========= Photo en grand au clic ========= */
+  document.addEventListener('click', ev => {
+    const im = ev.target.closest && ev.target.closest('img.photo, .photo-item img');
+    if (!im || !im.src || !/^(https:|blob:|data:image\/)/.test(im.src)) return;
+    $('#bigPhoto').src = im.src; $('#bigPhoto').alt = im.alt || 'Photo';
+    $('#dlgPhoto').showModal();
+  });
+  $('#dlgPhoto').addEventListener('close', () => { $('#bigPhoto').removeAttribute('src'); });
 
   /* ========= Pages légales en fenêtre par-dessus le site ========= */
   const LEGAL_OK = /^legal\/(mentions-legales|confidentialite|cgu|cookies)\.html$/;
@@ -674,7 +700,7 @@
   const meter = l => `<div class="meter l${l}"><i class="on"></i><i${l >= 2 ? ' class="on"' : ''}></i><i${l >= 3 ? ' class="on"' : ''}></i></div>`;
   const HELP = [
     { t: 'Signale en 20 secondes', html: `<div class="help-art steps3"><div><b>1</b><span>Place le point sur la carte</span></div><div><b>2</b><span>Dis ce qui est dégradé</span></div><div><b>3</b><span>Envoie, c’est en ligne</span></div></div>
-      <p>Pas besoin de compte, pas d’attente : ton signalement est visible tout de suite par tout le monde. Tu peux ajouter une photo : elle apparaît après un contrôle rapide par un administrateur.</p>` },
+      <p>Pas besoin de compte, pas d’attente : ton signalement est visible tout de suite par tout le monde. Tu peux ajouter jusqu’à 4 photos : elles apparaissent après un contrôle rapide par un administrateur.</p>` },
     { t: 'Deux pouces pour confirmer', html: `<div class="help-art"><div class="votes demo"><span class="vote up" aria-hidden="true">${ico.up}<span>Toujours dégradé</span></span><span class="vote down" aria-hidden="true">${ico.down}<span>Réparé ou faux</span></span></div></div>
       <p><b>Toujours dégradé</b> : tu as vu le problème, il est encore là.<br><b>Réparé ou faux</b> : c’est réglé, ou le signalement est une erreur.</p><p>Un seul avis par personne, que tu peux changer à tout moment. Si quelqu’un a déjà signalé le même problème, confirme-le au lieu d’en créer un deuxième.</p>` },
     { t: 'L’indice de confiance', html: `<div class="help-art trusts"><div>${meter(1)}<span>À confirmer</span></div><div>${meter(2)}<span>Confirmé</span></div><div>${meter(3)}<span>Très fiable</span></div></div>

@@ -5,7 +5,7 @@
 Pith.backends = Pith.backends || {};
 Pith.backends.supabase = (() => {
   const { config, model, utils } = Pith;
-  const COLS = 'id,title,category,severity,place,description,lat,lng,up_count,down_count,flag_count,status,resolved_by,hidden,created_at,updated_at';
+  const COLS = 'id,title,category,severity,place,description,lat,lng,up_count,down_count,flag_count,status,resolved_by,resolved_at,hidden,created_at,updated_at';
   const listeners = [];
   let sb, pendingSignup = null, cur = { id: null, anonymous: true, email: null, role: null, name: null };
 
@@ -54,9 +54,10 @@ Pith.backends.supabase = (() => {
   async function withPhotos(raw) {
     const list = raw || [], ids = list.map(r => r.id).filter(utils.isUuid);
     if (!ids.length) return [];
-    const ph = ids.length ? ((await sb.from('report_photos').select('report_id,path,approved').in('report_id', ids)).data || []) : [];
-    const by = new Map(ph.map(x => [x.report_id, x]));
-    return list.map(r => { const p = by.get(r.id); return model.fromRow(p ? { ...r, photo_path: p.path, photo_approved: p.approved === true } : r); }).filter(Boolean);
+    const ph = (await sb.from('report_photos').select('id,report_id,path,approved').in('report_id', ids).order('created_at')).data || [];
+    const by = new Map();
+    for (const x of ph) { if (!by.has(x.report_id)) by.set(x.report_id, []); by.get(x.report_id).push({ id: x.id, path: x.path, approved: x.approved === true }); }
+    return list.map(r => model.fromRow({ ...r, photos: by.get(r.id) || [] })).filter(Boolean);
   }
   const one = async id => (await withPhotos([check(await sb.from('reports').select(COLS).eq('id', id).single())]))[0];
 
@@ -89,16 +90,22 @@ Pith.backends.supabase = (() => {
       if (r.error) throw new Error(/exceeded|too large|size/i.test(r.error.message || '') ? 'Photo trop lourde.' : (/policy|row-level|security/i.test(r.error.message || '') ? 'Trop de photos envoyées, réessaie plus tard.' : 'Envoi de la photo impossible.'));
       return path;
     },
-    /* Rattache (ou retire, avec null) la photo d'un signalement. Elle reste invisible du public jusqu'à validation par un admin. */
-    async setPhoto(id, path) {
-      const old = (await sb.from('report_photos').select('path').eq('report_id', id).maybeSingle()).data;
-      if (old) { check(await sb.from('report_photos').delete().eq('report_id', id), 'Impossible de retirer la photo.'); this.removePhotos([old.path]); }
-      if (path) check(await sb.from('report_photos').insert({ report_id: id, path }), 'Impossible d’ajouter la photo.');
+    /* Rattache une photo à un signalement (4 maximum). Elle reste invisible du public jusqu'à validation par un admin. */
+    async addPhoto(id, path) {
+      check(await sb.from('report_photos').insert({ report_id: id, path }), 'Impossible d’ajouter la photo (4 maximum par signalement).');
       return one(id);
     },
-    async adminPhotoDecision(id, approve) {
-      if (approve) { check(await sb.from('report_photos').update({ approved: true }).eq('report_id', id), 'Validation impossible.'); return one(id); }
-      return this.setPhoto(id, null);
+    async removePhoto(reportId, photoId) {
+      if (!utils.isUuid(photoId)) throw new Error('Photo invalide.');
+      const old = (await sb.from('report_photos').select('path').eq('id', photoId).maybeSingle()).data;
+      check(await sb.from('report_photos').delete().eq('id', photoId), 'Impossible de retirer la photo.');
+      if (old && old.path) this.removePhotos([old.path]);
+      return one(reportId);
+    },
+    async adminPhotoDecision(reportId, photoId, approve) {
+      if (!utils.isUuid(photoId)) throw new Error('Photo invalide.');
+      if (approve) { check(await sb.from('report_photos').update({ approved: true }).eq('id', photoId), 'Validation impossible.'); return one(reportId); }
+      return this.removePhoto(reportId, photoId);
     },
     async removePhotos(paths) {
       const ok = (paths || []).filter(p => typeof p === 'string' && model.PATH.test(p));
@@ -117,10 +124,10 @@ Pith.backends.supabase = (() => {
       return (await withPhotos([r[0]]))[0];
     },
     async deleteReport(id) {
-      const old = (await sb.from('report_photos').select('path').eq('report_id', id).maybeSingle()).data;
+      const olds = ((await sb.from('report_photos').select('path').eq('report_id', id)).data || []).map(x => x.path);
       const r = check(await sb.from('reports').delete().eq('id', id).select('id'), 'Impossible de supprimer.');
       if (!r.length) throw new Error('Action non autorisée.');
-      if (old && old.path) this.removePhotos([old.path]);
+      this.removePhotos(olds);
     },
     async vote(id, value) {
       await ensureSession();

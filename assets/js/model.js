@@ -37,12 +37,17 @@ Pith.model = (() => {
 
   /* Adresse d'une photo, uniquement si elle respecte un format strict (jamais d'URL libre venant du serveur). */
   const PATH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
-  function photoUrl(r) {
-    const path = r.photo_path, local = r.photo;
+  function photoUrl(path, local) {
     if (typeof path === 'string' && PATH.test(path) && /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(config.SUPABASE_URL))
       return `${config.SUPABASE_URL}/storage/v1/object/public/report-photos/${path}`;
     if (typeof local === 'string' && local.length < 700000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(local)) return local;
     return '';
+  }
+  /* Jusqu'à 4 photos, chacune avec sa propre adresse validée et son état (validée ou non). */
+  function photoList(v) {
+    if (!Array.isArray(v)) return [];
+    return v.slice(0, 4).map(x => x && typeof x === 'object' ? { id: utils.isUuid(x.id) ? x.id : '', url: photoUrl(x.path, x.photo), approved: x.approved === true } : null)
+      .filter(x => x && x.id && x.url);
   }
 
   /* Reçoit une ligne (snake_case ou camelCase) et renvoie un signalement sûr, ou null. */
@@ -58,7 +63,8 @@ Pith.model = (() => {
       flags: Math.max(0, num(r.flag_count ?? r.flags)),
       status: r.status === 'resolved' ? 'resolved' : 'open',
       resolvedBy: r.resolved_by === 'votes' || r.resolved_by === 'admin' ? r.resolved_by : (r.resolvedBy === 'votes' || r.resolvedBy === 'admin' ? r.resolvedBy : null),
-      hidden: r.hidden === true, photoUrl: photoUrl(r), photoApproved: r.photo_approved === true,
+      hidden: r.hidden === true, photos: photoList(r.photos),
+      resolvedAt: r.resolved_at || r.resolvedAt ? str(r.resolved_at ?? r.resolvedAt, 40) : '',
       createdAt: str(r.created_at ?? r.createdAt, 40), updatedAt: str(r.updated_at ?? r.updatedAt, 40)
     };
     if (!utils.isUuid(o.id) || !o.title || !cats[o.category] || !severities[o.severity]) return null;

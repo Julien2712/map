@@ -16,6 +16,7 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   await admin.query(sql('supabase/migrations/20261205000000_init.sql'));
   await admin.query(sql('supabase/migrations/20261206000000_photos.sql'));
   await admin.query(sql('supabase/migrations/20261207000000_harden_trigger_functions.sql'));
+  await admin.query(sql('supabase/migrations/20261207000001_multi_photos_and_resolved_cleanup.sql'));
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
 
@@ -212,6 +213,33 @@ ligne2',48.17,2.25)`);
   ok('anon : seule nearby_reports est exécutable', r.rows.length === 1 && r.rows[0].proname === 'nearby_reports', r.rows);
   r = await admin.query(`select count(*)::int n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.prorettype='trigger'::regtype and has_function_privilege('authenticated', p.oid, 'execute')`);
   ok('authenticated : aucun déclencheur exécutable directement', r.rows[0].n === 0, r.rows);
+
+  // --- plusieurs photos (4 max) et purge des signalements réparés
+  const MP = (await as('authenticated', anonJ(G), `insert into public.reports (title,category,severity,place,lat,lng) values ('Multi photos','voirie',2,'Rue',48.17,2.25) returning id`)).rows[0].id;
+  const uu = n => `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${n}`;
+  const addMP = (n, uid = G) => as('authenticated', anonJ(uid), `insert into public.report_photos (report_id,path) values ('${MP}','${uid}/${uu(n)}.jpg')`);
+  for (let n = 1; n <= 4; n++) { r = await addMP(n); ok('photo ' + n + '/4 acceptée', !r.err, r); }
+  r = await addMP(5); ok('la 5e photo est refusée', !!r.err, r);
+  r = await admin.query('select id from public.report_photos where report_id=$1 order by created_at limit 2', [MP]);
+  const [P1, P2] = r.rows.map(x => x.id);
+  r = await as('authenticated', userJ(ADM), `update public.report_photos set approved=true where id='${P1}'`); ok('l\'admin valide une seule photo', r.count === 1, r);
+  r = await as('anon', {}, `select id from public.report_photos where report_id='${MP}'`); ok('le public ne voit que la photo validée', r.count === 1 && r.rows[0].id === P1, r);
+  r = await as('authenticated', anonJ(H), `delete from public.report_photos where id='${P2}'`); ok('un autre ne supprime pas une photo', r.count === 0, r);
+  r = await as('authenticated', anonJ(G), `delete from public.report_photos where id='${P2}'`); ok('l\'auteur supprime une de ses photos', r.count === 1, r);
+  r = await addMP(5); ok('une place se libère après suppression', !r.err, r);
+
+  r = await as('authenticated', userJ(ADM), `update public.reports set status='resolved' where id='${MP}' returning resolved_at`);
+  ok('réparé : la date de réparation est enregistrée', !r.err && r.rows[0] && r.rows[0].resolved_at !== null, r);
+  r = await as('authenticated', anonJ(G), `update public.reports set resolved_at=null where id='${MP}'`); ok('resolved_at non modifiable par un client', !!r.err || r.count === 0, r);
+  await admin.query(`insert into storage.objects (bucket_id,name,owner_id) select 'report-photos', path, '${G}' from public.report_photos where report_id='${MP}'`);
+  r = await admin.query('select private.purge_resolved_reports() n'); ok('purge : rien avant 24 h', r.rows[0].n === 0, r.rows);
+  r = await as('authenticated', userJ(ADM), `update public.reports set status='open' where id='${MP}' returning resolved_at`); ok('rouvrir efface la date de réparation', r.rows[0].resolved_at === null, r);
+  await as('authenticated', userJ(ADM), `update public.reports set status='resolved' where id='${MP}'`);
+  await admin.query(`update public.reports set resolved_at = now() - interval '25 hours' where id='${MP}'`);
+  r = await admin.query('select private.purge_resolved_reports() n'); ok('purge : supprime après 24 h', r.rows[0].n >= 1, r.rows);
+  r = await admin.query('select (select count(*) from public.reports where id=$1)::int a, (select count(*) from public.report_photos where report_id=$1)::int b, (select count(*) from storage.objects where name like $2)::int c', [MP, G + '/aaaaaaaa%']);
+  ok('purge : signalement, photos et fichiers supprimés', r.rows[0].a === 0 && r.rows[0].b === 0 && r.rows[0].c === 0, r.rows);
+  r = await as('authenticated', anonJ(G), `select private.purge_resolved_reports()`); ok('les clients ne peuvent pas lancer la purge', !!r.err, r);
 
   console.log(`\n=== ${pass} réussis, ${fail} échoués ===`);
   await admin.end(); await pg.stop(); process.exit(fail ? 1 : 0);
