@@ -8,7 +8,7 @@
   let reports = [], myIds = new Set(), myVotes = new Map(), myFlags = new Set(), user = { id: '', anonymous: true, email: null, role: null };
   let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, openedAt = 0, editingId = null, pending = null, busy = false;
   let photoBlob = null, photoObjUrl = '', photoRemoved = false, photoBusy = false;
-  const filter = { cats: new Set(), sev: null, mine: false, resolved: false, q: '' };
+  const filter = { cats: new Set(), sev: null, mine: false, resolved: false, q: '', sort: 'prio' };
   const isAdmin = () => user.role === 'admin';
 
   /* ========= Icônes (SVG simples) ========= */
@@ -43,6 +43,12 @@
   /* ========= Données affichées ========= */
   const byPriority = (a, b) => (b.severity - a.severity) || ((b.up - b.down) - (a.up - a.down)) || b.createdAt.localeCompare(a.createdAt);
 
+  const SORTS = {
+    prio: byPriority,
+    recent: (a, b) => b.createdAt.localeCompare(a.createdAt),
+    confirmed: (a, b) => ((b.up - b.down) - (a.up - a.down)) || (b.severity - a.severity) || b.createdAt.localeCompare(a.createdAt)
+  };
+
   function visible(ignoreSeverity = false) {
     const q = filter.q.toLowerCase();
     return reports
@@ -52,7 +58,7 @@
       .filter(r => !filter.mine || myIds.has(r.id))
       .filter(r => !q || (r.title + ' ' + r.place + ' ' + r.description).toLowerCase().includes(q))
       .filter(r => ignoreSeverity || !filter.sev || r.severity === filter.sev)
-      .sort(byPriority);
+      .sort(SORTS[filter.sort] || byPriority);
   }
 
   /* ========= Rendu ========= */
@@ -173,6 +179,17 @@
     try { return await fn(); } catch (e) { toast(e && e.message ? e.message : fallback || 'Une erreur est survenue.'); } finally { busy = false; }
   }
 
+  /* Prévient l'auteur quand un de ses signalements est passé « réparé » depuis sa dernière visite */
+  const SEEN = 'pith_seen_resolved';
+  function notifyRepaired() {
+    let seen; try { seen = new Set(JSON.parse(utils.safeGet(localStorage, SEEN) || '[]').filter(isUuid)); } catch { seen = new Set(); }
+    const first = !utils.safeGet(localStorage, SEEN);
+    const fixed = reports.filter(r => r.status === 'resolved' && myIds.has(r.id));
+    const fresh = fixed.filter(r => !seen.has(r.id));
+    if (fresh.length && !first) toast(fresh.length === 1 ? `Bonne nouvelle : « ${fresh[0].title} » est marqué comme réparé.` : `Bonne nouvelle : ${fresh.length} de tes signalements sont marqués comme réparés.`);
+    if (fresh.length || first) utils.safeSet(localStorage, SEEN, JSON.stringify(fixed.map(r => r.id).slice(0, 200)));
+  }
+
   async function loadAll() {
     user = api.user();
     const [rs, ids, vs, fs] = await Promise.all([api.listReports(), api.myReportIds(), api.myVotes(), api.myFlags()]);
@@ -180,6 +197,7 @@
     $('#btnAdminOpen').hidden = !isAdmin();
     if (selectedId && !reports.some(r => r.id === selectedId)) selectedId = null;
     render();
+    notifyRepaired();
   }
 
   /* ========= Filtres, liste, fiche ========= */
@@ -194,6 +212,7 @@
     const b = ev.target.closest('[data-sev]'); if (!b) return;
     const s = Number(b.dataset.sev); filter.sev = filter.sev === s ? null : s; render();
   });
+  $('#sort').addEventListener('change', ev => { filter.sort = SORTS[ev.target.value] ? ev.target.value : 'prio'; render(); });
   $('#search').addEventListener('input', ev => { filter.q = ev.target.value.trim().slice(0, 60); render(); });
   $('#list').addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) select(b.dataset.id); });
 
@@ -204,6 +223,7 @@
     if (act === 'close') return deselect();
     if (act === 'share') {
       const url = location.origin + location.pathname + '#r=' + encodeURIComponent(r.id);
+      if (navigator.share && matchMedia('(pointer:coarse)').matches) return navigator.share({ title: r.title, text: `${r.title} — ${r.place}`, url }).catch(() => {});
       return (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Lien copié.')).catch(() => toast(url));
     }
     if (act === 'edit') return openForm(r);
@@ -534,6 +554,16 @@
   }
   /* CSV : toutes les cellules sont entre guillemets et celles qui commencent par = + - @ sont neutralisées (injection de formules Excel). */
   const csvCell = v => { let t = String(v ?? '').replace(/\r?\n/g, ' '); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  $('#btnPrint').addEventListener('click', () => {
+    const open = reports.filter(r => !r.hidden && r.status === 'open').sort(byPriority);
+    const g = n => (severities[n] || {}).label || '';
+    $('#printSheet').innerHTML = `<h1>Pithiviers · Signalements ouverts</h1><p>Liste du ${esc(new Date().toLocaleDateString('fr-FR'))} — ${open.length} signalement${open.length > 1 ? 's' : ''}</p>
+      <table><thead><tr><th>Gravité</th><th>Type</th><th>Problème</th><th>Lieu</th><th>Avis</th><th>Signalé</th></tr></thead><tbody>${open.map(r =>
+      `<tr><td>${esc(g(r.severity))}</td><td>${esc(cats[r.category].label)}</td><td><b>${esc(r.title)}</b>${r.description ? '<br>' + esc(r.description) : ''}</td><td>${esc(r.place)}<br><small>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</small></td><td>+${r.up} / −${r.down}</td><td>${esc(ago(r.createdAt))}</td></tr>`).join('')}</tbody></table>`;
+    document.body.classList.add('printing'); $('#dlgAdmin').close();
+    setTimeout(() => { window.print(); }, 50);
+  });
+  addEventListener('afterprint', () => { document.body.classList.remove('printing'); $('#printSheet').innerHTML = ''; });
   $('#btnCsv').addEventListener('click', () => {
     const head = ['id', 'titre', 'type', 'gravite', 'lieu', 'description', 'latitude', 'longitude', 'avis_confirmes', 'avis_infirmes', 'abus', 'statut', 'masque', 'photo', 'cree_le'];
     const rows = reports.map(r => [r.id, r.title, cats[r.category].label, severities[r.severity].label, r.place, r.description, r.lat, r.lng, r.up, r.down, r.flags, r.status === 'resolved' ? 'réparé' : 'ouvert', r.hidden ? 'oui' : 'non', r.photoUrl ? (r.photoApproved ? 'validée' : 'en attente') : 'non', r.createdAt]);

@@ -1,0 +1,54 @@
+# Guide de l'administrateur · Pithiviers Signalements
+
+Ce guide est fait pour toi, même si tu n'es pas à l'aise avec l'informatique. Tout se passe sur le site, avec ton compte administrateur.
+
+## 1. Se connecter
+1. Ouvre le site et clique sur l'icône **personne** en haut à droite.
+2. Onglet **Se connecter** : saisis ton e-mail et ton mot de passe.
+3. Une fois connecté, un bouton **bouclier** apparaît à côté de l'icône personne : c'est l'**Administration**.
+
+Mot de passe oublié ? Clique sur « Mot de passe oublié » : un e-mail t'est envoyé.
+
+## 2. Ce que voit un visiteur
+Tout le monde peut signaler un problème **sans compte** et voir tous les signalements. Les signalements sont **publics tout de suite**, sans validation. Seules les **photos** sont cachées au public tant que tu ne les as pas validées.
+
+## 3. Valider les photos (à faire régulièrement)
+1. Ouvre **Administration**.
+2. Rubrique **Photos à valider** : chaque photo apparaît avec le titre du signalement.
+3. Clique **Valider** si la photo est correcte (un problème de voirie, de propreté, etc.).
+4. Clique **Refuser** si on y voit des visages, des plaques d'immatriculation, des enfants, ou un contenu choquant. Le signalement reste en ligne, sans la photo.
+
+## 4. Traiter un contenu abusif
+Les visiteurs peuvent cliquer sur **Signaler un abus**. Après 3 alertes, le signalement est **masqué automatiquement**.
+Rubrique **À examiner** :
+- si le signalement est correct, clique **Réafficher** ;
+- sinon, **supprime-le**.
+
+## 5. Marquer un problème comme réparé
+1. Clique sur le signalement (carte ou liste).
+2. Bouton **Marquer réparé**. Il disparaît de la carte, mais reste visible avec « Voir les réparés ».
+3. Le **Rouvrir** est possible si le problème revient.
+L'auteur du signalement est prévenu à sa prochaine visite sur le site.
+
+À savoir : si plusieurs visiteurs cliquent « Réparé ou faux », le site le marque tout seul comme **probablement réparé**.
+
+## 6. Modifier, masquer ou supprimer
+Sur la fiche d'un signalement, tu as les boutons **Modifier**, **Masquer** (invisible du public mais conservé) et **Supprimer** (définitif).
+
+## 7. Les statistiques et l'impression
+Dans **Administration** :
+- **Statistiques** : nombre de signalements, répartition par gravité, rues les plus touchées.
+- **Imprimer la liste** : produit une liste propre des problèmes ouverts, triée par gravité, avec l'adresse et les coordonnées GPS. Pratique pour la mairie ou une réunion.
+- **Exporter en CSV** : fichier ouvrable dans Excel.
+
+## 8. Nommer un autre administrateur
+Dans **Administration**, rubrique **Utilisateurs avec compte** : à côté de chaque compte, choisis **Administrateur** ou **Utilisateur** dans la liste déroulante. Ne donne ce rôle qu'à des personnes de confiance : un administrateur peut tout voir et tout modifier.
+
+## 9. Bonnes pratiques
+- Valider les photos au moins une fois par semaine : sans cela, les auteurs voient leur photo « en attente » mais pas le public.
+- Ne jamais communiquer son mot de passe. Le site n'envoie jamais de message te le demandant.
+- Pour changer ton mot de passe ou ton e-mail : icône personne, puis **Changer mon mot de passe** ou **Changer mon e-mail**. Un code à 6 chiffres arrive par e-mail ; tu le saisis sur le site.
+- Données personnelles : on ne conserve que l'essentiel. Si quelqu'un demande à effacer ses données, il peut le faire lui-même depuis « Mon compte » ; sinon, supprime son compte depuis l'administration.
+
+## 10. En cas de problème
+Note ce que tu vois (capture d'écran) et transmets-le à la personne qui gère le site.

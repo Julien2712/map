@@ -381,3 +381,25 @@ progress.bar.sevbar-1{color:var(--moss)}progress.bar.sevbar-2{color:#c28a1e}prog
 .legal-body{overflow:auto;flex:1;padding:6px 22px 28px;overscroll-behavior:contain}
 .legal-body .legal{padding:18px 0 0;margin:0;max-width:none}
 .legal-body .legal h1{font-size:1.6rem;padding-right:40px}
+
+/* Boutons : jamais coupés sur deux lignes ; groupes du compte alignés en colonnes égales */
+.btn{white-space:nowrap}
+#accUser .actions.left{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px}
+#accUser .actions.left .btn{justify-content:center;width:100%}
+#accData .actions.left{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px}
+#accData .actions.left .btn{justify-content:center;width:100%}
+
+.sortrow{display:flex;align-items:center;gap:8px;margin:8px 14px 0;font-size:13px;color:var(--ink-soft)}
+.sortrow select{flex:1;border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:10px;padding:6px 10px;font:inherit}
+#printSheet{display:none}
+@media print{
+  body.printing > *:not(#printSheet){display:none !important}
+  body.printing #printSheet{display:block !important;position:static;padding:0;color:#000;background:#fff;font:12px/1.4 Arial,sans-serif}
+  #printSheet h1{font:bold 20px Georgia,serif;margin:0 0 4px}
+  #printSheet table{width:100%;border-collapse:collapse;margin-top:10px}
+  #printSheet th,#printSheet td{border:1px solid #999;padding:5px 7px;text-align:left;vertical-align:top}
+  #printSheet th{background:#eee}
+  #printSheet tr{break-inside:avoid}
+}
+input[type=file]::file-selector-button{border:1px solid var(--line);background:var(--white);color:var(--ink);border-radius:999px;padding:6px 14px;margin-right:10px;font:inherit;font-weight:700;cursor:pointer}
+input[type=file]::file-selector-button:hover{background:var(--paper-2)}

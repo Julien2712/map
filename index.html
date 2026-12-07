@@ -51,6 +51,8 @@
     </div>
     <div class="strip three" id="strip" role="group" aria-label="Filtrer par gravité"></div>
     <input class="search" id="search" type="search" placeholder="Rechercher une rue, un problème…" aria-label="Rechercher" maxlength="60" autocomplete="off">
+    <label class="sortrow" for="sort"><span>Trier par</span>
+      <select id="sort" aria-label="Ordre d'affichage"><option value="prio">Priorité (gravité puis avis)</option><option value="recent">Plus récents</option><option value="confirmed">Plus confirmés</option></select></label>
     <div class="chips" id="chips" role="group" aria-label="Filtrer par type de problème"></div>
   </div>
   <div class="panel-body" id="list"></div>
@@ -281,7 +283,7 @@
     <p class="lead">Tu vois tout et tu peux tout gérer.</p>
     <h3 class="sect">Statistiques</h3>
     <div id="adminStats" class="stats"></div>
-    <div class="actions left"><button class="btn small" type="button" id="btnCsv">Exporter en CSV</button></div>
+    <div class="actions left"><button class="btn small" type="button" id="btnCsv">Exporter en CSV</button><button class="btn small" type="button" id="btnPrint">Imprimer la liste</button></div>
     <h3 class="sect">Photos à valider <span class="hint" id="admPhotoCount"></span></h3>
     <div class="admin-list" id="adminPhotos"></div>
     <h3 class="sect">À examiner <span class="hint" id="admFlagCount"></span></h3>
@@ -304,5 +306,6 @@
 <script src="assets/js/captcha.js"></script>
 <script src="assets/js/api.js"></script>
 <script src="assets/js/app.js"></script>
+<div id="printSheet" aria-hidden="true"></div>
 </body>
 </html>
