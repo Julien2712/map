@@ -558,7 +558,7 @@
 
   /* ========= Administration ========= */
   const repRow = r => `<div class="admin-item"><div><b>${esc(r.title)}</b><span class="meta2">${esc(cats[r.category].label)} · ${esc(r.place)} · ${r.up} 👍 ${r.down} 👎${r.flags ? ` · <b class="flagtag">⚠ ${r.flags} alerte${r.flags > 1 ? 's' : ''} d’abus</b>` : ''}${r.hidden ? ' · masqué' : ''}${r.status === 'resolved' ? ` · réparé (suppression auto dans ${purgeIn(r)} h)` : ''}</span></div>
-    <div class="btns">${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
+    <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
       : `<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}
       <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div></div>`;
 
@@ -608,7 +608,7 @@
     $('#admPhotoCount').textContent = pend.length ? `(${pend.length})` : '';
     $('#adminPhotos').innerHTML = pend.length ? pend.map(({ r, p }) => `<div class="admin-item photo-item"><img class="photo" src="${esc(p.url)}" alt="Photo à valider" loading="lazy" referrerpolicy="no-referrer">
       <div><b>${esc(r.title)}</b><span class="meta2">${esc(r.place)} · ${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}</span></div>
-      <div class="btns"><button class="btn small primary" type="button" data-ph="ok" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Valider</button><button class="btn small danger" type="button" data-ph="no" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Refuser</button></div></div>`).join('')
+      <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button><button class="btn small primary" type="button" data-ph="ok" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Valider</button><button class="btn small danger" type="button" data-ph="no" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Refuser</button></div></div>`).join('')
       : '<span class="hint">Aucune photo en attente.</span>';
     const flagged = reports.filter(r => r.hidden || r.flags > 0);
     $('#admFlagCount').textContent = flagged.length ? `(${flagged.length})` : '';
@@ -630,6 +630,8 @@
   $('#btnAdminFromAcc').addEventListener('click', () => { $('#dlgAccount').close(); openAdmin(); });
 
   $('#dlgAdmin').addEventListener('click', ev => {
+    const sh = ev.target.closest('[data-show]');                       // « Afficher » : on va sur le point et on ouvre sa fiche
+    if (sh) { const id = sh.dataset.id; if (!isUuid(id)) return; $('#dlgAdmin').close(); select(id); return; }
     const ph = ev.target.closest('[data-ph]');
     if (ph) {
       const id = ph.dataset.id, pid = ph.dataset.pid; if (!isUuid(id) || !isUuid(pid)) return;
