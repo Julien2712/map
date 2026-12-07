@@ -17,6 +17,7 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   await admin.query(sql('supabase/migrations/20261206000000_photos.sql'));
   await admin.query(sql('supabase/migrations/20261207000000_harden_trigger_functions.sql'));
   await admin.query(sql('supabase/migrations/20261207000001_multi_photos_and_resolved_cleanup.sql'));
+  await admin.query(sql('supabase/migrations/20261207000002_photo_count_probe.sql'));
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
 
@@ -220,6 +221,7 @@ ligne2',48.17,2.25)`);
   const addMP = (n, uid = G) => as('authenticated', anonJ(uid), `insert into public.report_photos (report_id,path) values ('${MP}','${uid}/${uu(n)}.jpg')`);
   for (let n = 1; n <= 4; n++) { r = await addMP(n); ok('photo ' + n + '/4 acceptée', !r.err, r); }
   r = await addMP(5); ok('la 5e photo est refusée', !!r.err, r);
+  r = await addMP(6, H); ok('un autre ne voit pas le décompte (erreur d\'accès, pas « 4 maximum »)', !!r.err && !/Quatre/.test(r.err), r);
   r = await admin.query('select id from public.report_photos where report_id=$1 order by created_at limit 2', [MP]);
   const [P1, P2] = r.rows.map(x => x.id);
   r = await as('authenticated', userJ(ADM), `update public.report_photos set approved=true where id='${P1}'`); ok('l\'admin valide une seule photo', r.count === 1, r);

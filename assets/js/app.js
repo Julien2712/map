@@ -402,7 +402,7 @@
   /* ========= Doublons ========= */
   function showDup(dups) {
     $('#dupList').innerHTML = dups.map(d =>
-      `<div class="dup-item cat-${d.category}"><div><b>${esc(d.title)}</b><span>${esc(cats[d.category].label)} · ${esc(d.place)} · à ${d.distance} m · ${d.up} avis</span></div>
+      `<div class="dup-item cat-${esc(d.category)}"><div><b>${esc(d.title)}</b><span>${esc(cats[d.category].label)} · ${esc(d.place)} · à ${Number(d.distance) || 0} m · ${Number(d.up) || 0} avis</span></div>
        <button class="btn small primary" type="button" data-same="${esc(d.id)}">C'est le même</button></div>`).join('');
     $('#dlgDup').showModal();
   }
