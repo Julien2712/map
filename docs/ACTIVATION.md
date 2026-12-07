@@ -5,7 +5,8 @@ Dans le tableau de bord Supabase :
 1. **Authentication > Emails > Templates > Magic link** : objet `Ton code de vérification · Pithiviers Signalements`, corps = contenu de `supabase/emails/code.html`.
 2. **Change email address** : recolle `supabase/emails/change-email.html` (il affiche maintenant le code en plus du bouton).
 3. **Authentication > Sign In / Providers > Email** : « Confirm email » activé, **« Secure email change » désactivé**.
-4. Test : se connecter, Mon compte > Changer mon mot de passe, vérifier que l'e-mail arrive avec un code à 6 chiffres.
+4. Réglage du code : dans Sign In / Providers > Email, mets **Email OTP expiration = 1800** (30 minutes) et **Email OTP length = 6**.
+5. Test : se connecter, Mon compte > Changer mon mot de passe, vérifier que l'e-mail arrive avec un code à 6 chiffres.
 
 ## B. Cloudflare Turnstile (anti-robot gratuit)
 1. Crée un compte sur <https://dash.cloudflare.com>, puis menu **Turnstile > Add widget**.

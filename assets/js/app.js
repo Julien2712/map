@@ -413,7 +413,7 @@
     $('#btnDeleteMe').textContent = user.anonymous ? 'Effacer mes données de visiteur' : 'Supprimer mon compte';
   }
   function setTab(login) {
-    $('#signupForm').hidden = login; $('#loginForm').hidden = !login;
+    $('#signupForm').hidden = login; $('#signupCodeForm').hidden = true; $('#loginForm').hidden = !login;
     $('#tabSignup').setAttribute('aria-pressed', String(!login)); $('#tabLogin').setAttribute('aria-pressed', String(login));
   }
   $('#btnAccount').addEventListener('click', () => { paintAccount(); setTab(false); $('#accErr').textContent = ''; $('#signupErr').textContent = ''; $('#loginErr').textContent = ''; $('#dlgAccount').showModal(); });
@@ -430,10 +430,23 @@
     if (!$('#sTerms').checked) return void (err.textContent = 'Coche la case pour accepter les conditions et la politique de confidentialité.');
     guarded(async () => {
       const r = await api.signUp({ email, password: pw, displayName: nm.ok ? nm.value.slice(0, 40) : '' });
-      $('#sPass').value = ''; $('#dlgAccount').close(); await loadAll();
-      toast(r.needsConfirmation ? 'Compte créé : clique sur le lien reçu par e-mail pour le confirmer.' : 'Compte créé.');
+      $('#sPass').value = '';
+      if (r.needsConfirmation) {                       // on reste dans la fenêtre : saisie du code reçu par e-mail
+        $('#scTxt').textContent = `Presque fini ! Un code vient d’être envoyé à ${r.email} (regarde aussi tes spams). Saisis-le pour activer ton compte.`;
+        $('#scCode').value = ''; $('#scErr').textContent = '';
+        $('#signupForm').hidden = true; $('#signupCodeForm').hidden = false; $('#scCode').focus();
+        return;
+      }
+      $('#dlgAccount').close(); await loadAll(); toast('Compte créé.');
     }, 'Création impossible.').then(() => { if (busy === false) { /* erreurs déjà affichées par toast */ } });
   });
+
+  $('#signupCodeForm').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    try { await api.confirmSignup($('#scCode').value.trim()); $('#dlgAccount').close(); await loadAll(); toast('Compte activé, bienvenue !'); }
+    catch (e) { $('#scErr').textContent = (e && e.message) || 'Code incorrect ou expiré.'; }
+  });
+  $('#scLater').addEventListener('click', async () => { $('#dlgAccount').close(); await loadAll(); toast('Tu pourras aussi activer ton compte avec le bouton du mail.'); });
 
   $('#loginForm').addEventListener('submit', ev => {
     ev.preventDefault(); const err = $('#loginErr'); err.textContent = '';

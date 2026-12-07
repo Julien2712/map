@@ -151,6 +151,14 @@
         <div class="actions"><button class="btn primary" type="submit">Créer mon compte</button></div>
       </form>
 
+      <form id="signupCodeForm" autocomplete="off" novalidate hidden>
+        <p class="lead" id="scTxt"></p>
+        <div class="field"><label for="scCode">Code reçu par e-mail</label><input id="scCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" pattern="[0-9]*" placeholder="123456"></div>
+        <p class="hint">Tu peux aussi cliquer sur le bouton du mail. Le code est valable 30 minutes.</p>
+        <p class="err" id="scErr" role="alert"></p>
+        <div class="actions"><button class="btn ghost" type="button" id="scLater">Plus tard</button><button class="btn primary" type="submit">Activer mon compte</button></div>
+      </form>
+
       <form id="loginForm" autocomplete="off" novalidate hidden>
         <div class="field"><label for="lEmail">E-mail</label><input id="lEmail" type="email" maxlength="254" autocomplete="email" required></div>
         <div class="field"><label for="lPass">Mot de passe</label><input id="lPass" type="password" maxlength="72" autocomplete="current-password" required></div>

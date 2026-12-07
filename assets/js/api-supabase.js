@@ -7,7 +7,7 @@ Pith.backends.supabase = (() => {
   const { config, model, utils } = Pith;
   const COLS = 'id,title,category,severity,place,description,lat,lng,up_count,down_count,flag_count,status,resolved_by,hidden,created_at,updated_at';
   const listeners = [];
-  let sb, cur = { id: null, anonymous: true, email: null, role: null, name: null };
+  let sb, pendingSignup = null, cur = { id: null, anonymous: true, email: null, role: null, name: null };
 
   // Traduit les erreurs techniques en messages clairs (les messages de la base sont déjà en français).
   function fail(error, fallback) {
@@ -142,6 +142,7 @@ Pith.backends.supabase = (() => {
     },
 
     async signUp({ email, password, displayName }) {
+      pendingSignup = { email, type: cur.anonymous && cur.id ? 'email_change' : 'signup' };
       const meta = { display_name: displayName || '', accepted_terms: 'true', terms_version: config.TERMS_VERSION };
       if (cur.anonymous && cur.id) {                                      // on garde la session : ses signalements suivent
         check(await sb.auth.updateUser({ email, password, data: meta }, { emailRedirectTo: location.origin + location.pathname + '?confirmed=1' }), 'Création du compte impossible.');
@@ -149,7 +150,13 @@ Pith.backends.supabase = (() => {
         const captchaToken = await Pith.captcha.token();
         check(await sb.auth.signUp({ email, password, options: { data: meta, emailRedirectTo: location.origin + location.pathname + '?confirmed=1', ...(captchaToken ? { captchaToken } : {}) } }), 'Création du compte impossible.');
       }
-      return { needsConfirmation: true };
+      return { needsConfirmation: true, email };
+    },
+    async confirmSignup(code) {
+      if (!pendingSignup) throw new Error('Recommence l’inscription.');
+      if (!/^\d{6,10}$/.test(code)) throw new Error('Le code est composé de chiffres uniquement.');
+      check(await sb.auth.verifyOtp({ email: pendingSignup.email, token: code, type: pendingSignup.type }), 'Code incorrect ou expiré.');
+      pendingSignup = null; await refreshUser();
     },
     async signIn({ email, password }) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.signInWithPassword({ email, password, ...(captchaToken ? { options: { captchaToken } } : {}) })); await refreshUser(); },
     async signOut() { await sb.auth.signOut(); await refreshUser(); },
