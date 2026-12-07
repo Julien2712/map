@@ -14,4 +14,4 @@ where n.nspname in ('public','private') and p.prosecdef and (p.proconfig is null
 -- 5) Bucket photos : attendu = public false (ou lecture via policies), limite de taille et types image
 select id, public, file_size_limit, allowed_mime_types from storage.buckets;
 -- 6) Comptes administrateurs : attendu = toi et ton père uniquement
-select email, role from public.profiles p join auth.users u on u.id=p.id where p.role='admin';
+select u.email, p.role from public.profiles p join auth.users u on u.id = p.id where p.role = 'admin';
