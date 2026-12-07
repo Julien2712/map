@@ -108,8 +108,11 @@ Pith.backends.local = (() => {
     async signIn({ email }) { db.me = { id: db.me.id, anonymous: false, email, role: email === 'admin@local.test' ? 'admin' : 'user', name: null }; save(); emit('SIGNED_IN'); },
     async signOut() { db.me = { id: utils.uid(), anonymous: true, email: null, role: null, name: null }; save(); emit('SIGNED_OUT'); },
     async resetPassword() {}, async updatePassword() {},
-    async requestPasswordChange() {},
-    async changeEmail(email) { if (db.me.anonymous) throw new Error('Connecte-toi d’abord.'); db.me.email = email; save(); emit('USER_UPDATED'); return { pending: false }; },
+    /* Mode local : le code est toujours 123456 (aucun e-mail n'est envoyé) */
+    async sendCode() { if (db.me.anonymous) throw new Error('Connecte-toi d’abord.'); },
+    async verifyCode(c) { if (c !== '123456') throw new Error('Code incorrect (mode local : 123456).'); },
+    async confirmNewEmail(email, c) { if (c !== '123456') throw new Error('Code incorrect (mode local : 123456).'); db.me.email = email; save(); emit('USER_UPDATED'); },
+    async changeEmail(email) { if (db.me.anonymous) throw new Error('Connecte-toi d’abord.'); return { pending: true }; },
     async exportData() { return { mode: 'local', reports: db.reports.filter(r => db.owners[r.id] === me().id) }; },
     async deleteAccount(withReports) {
       if (withReports) db.reports = db.reports.filter(r => db.owners[r.id] !== me().id);

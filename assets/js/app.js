@@ -435,20 +435,49 @@
   });
   api.onAuthChange(ev => { if (ev === 'PASSWORD_RECOVERY') { $('#npErr').textContent = ''; $('#dlgNewPass').showModal(); } else loadAll().catch(() => {}); });
 
-  /* Changer d'e-mail ou de mot de passe : toujours confirmé par un e-mail */
-  $('#btnChangeEmail').addEventListener('click', () => { const f = $('#emailForm'); f.hidden = !f.hidden; if (!f.hidden) $('#ceEmail').focus(); });
-  $('#emailForm').addEventListener('submit', ev => {
-    ev.preventDefault(); const email = $('#ceEmail').value.trim(), err = $('#accErr'); err.textContent = '';
-    if (!EMAIL.test(email)) return void (err.textContent = 'Adresse e-mail invalide.');
-    if (email.toLowerCase() === String(user.email || '').toLowerCase()) return void (err.textContent = 'C’est déjà ton adresse actuelle.');
-    guarded(async () => {
-      const r = await api.changeEmail(email); $('#ceEmail').value = ''; $('#emailForm').hidden = true; await loadAll(); paintAccount();
-      toast(r && r.pending ? `E-mail de confirmation envoyé à ${email} (regarde aussi tes spams).` : 'Adresse e-mail modifiée.');
-    });
-  });
-  $('#btnChangePass').addEventListener('click', () => guarded(async () => {
-    await api.requestPasswordChange(); toast('Un e-mail vient d’être envoyé à ton adresse : clique sur le lien pour choisir un nouveau mot de passe.');
+  /* Changer d'e-mail ou de mot de passe : confirmé par un code reçu par e-mail, saisi sur le site */
+  const sec = { mode: '', newMail: '' };
+  const secStep = n => { document.querySelectorAll('#dlgSecure [data-step]').forEach(e => { e.hidden = e.dataset.step !== n; }); document.querySelectorAll('#dlgSecure .err').forEach(e => { e.textContent = ''; }); };
+  const secErr = (n, e) => { $('#secErr' + n).textContent = (e && e.message) || 'Une erreur est survenue.'; };
+  const maskMail = m => String(m || '').replace(/^(.{2}).*(@.*)$/, '$1•••$2');
+  function openSecure(mode) {
+    sec.mode = mode; sec.newMail = '';
+    $('#secTitle').textContent = mode === 'pass' ? 'Changer mon mot de passe' : 'Changer mon e-mail';
+    $('#secSendTxt').textContent = `Pour vérifier que c’est bien toi, nous envoyons un code à 6 chiffres à ${maskMail(user.email)}.`;
+    ['#secCode', '#secPass', '#secMail', '#secMailCode'].forEach(i => { $(i).value = ''; });
+    secStep('send'); $('#dlgSecure').showModal();
+  }
+  $('#btnChangeEmail').addEventListener('click', () => openSecure('email'));
+  $('#btnChangePass').addEventListener('click', () => openSecure('pass'));
+  const sendCode = async (errN, after) => { try { await api.sendCode(); after(); } catch (e) { secErr(errN, e); } };
+  $('#secSend').addEventListener('click', () => sendCode(1, () => {
+    $('#secCodeTxt').textContent = `Code envoyé à ${maskMail(user.email)} (regarde aussi tes spams). Il est valable quelques minutes.`; secStep('code'); $('#secCode').focus();
   }));
+  $('#secResend').addEventListener('click', () => sendCode(2, () => { $('#secErr2').textContent = 'Nouveau code envoyé.'; }));
+  $('#secCodeForm').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    try { await api.verifyCode($('#secCode').value.trim()); secStep(sec.mode === 'pass' ? 'newpass' : 'newmail'); $(sec.mode === 'pass' ? '#secPass' : '#secMail').focus(); }
+    catch (e) { secErr(2, e); }
+  });
+  $('#secPassForm').addEventListener('submit', async ev => {
+    ev.preventDefault(); const pw = $('#secPass').value;
+    if (pw.length < 10) return void secErr(3, { message: 'Mot de passe : 10 caractères minimum.' });
+    try { await api.updatePassword(pw); $('#secPass').value = ''; $('#dlgSecure').close(); toast('Mot de passe changé.'); } catch (e) { secErr(3, e); }
+  });
+  $('#secMailForm').addEventListener('submit', async ev => {
+    ev.preventDefault(); const email = $('#secMail').value.trim();
+    if (!EMAIL.test(email)) return void secErr(4, { message: 'Adresse e-mail invalide.' });
+    if (email.toLowerCase() === String(user.email || '').toLowerCase()) return void secErr(4, { message: 'C’est déjà ton adresse actuelle.' });
+    try {
+      await api.changeEmail(email); sec.newMail = email;
+      $('#secMailCodeTxt').textContent = `Un code vient d’être envoyé à ${email}. Saisis-le pour terminer (regarde aussi tes spams).`; secStep('mailcode'); $('#secMailCode').focus();
+    } catch (e) { secErr(4, e); }
+  });
+  $('#secMailCodeForm').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    try { await api.confirmNewEmail(sec.newMail, $('#secMailCode').value.trim()); $('#dlgSecure').close(); await loadAll(); paintAccount(); toast('Adresse e-mail modifiée.'); }
+    catch (e) { secErr(5, e); }
+  });
 
   /* Apparence : automatique (réglage du système), clair ou sombre */
   const THEME = 'pith_theme';

@@ -10,14 +10,13 @@
     </td></tr>
     <tr><td style="background:#fffdf8;border-radius:16px;border-top:5px solid #c0623a;padding:34px 32px 30px 32px;font-family:Arial,Helvetica,sans-serif;color:#2b3a31;">
       <h1 style="margin:0 0 14px 0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.2;color:#2f4a3a;">Confirme ton adresse e-mail</h1>
-      <p style="margin:0 0 24px 0;font-size:16px;line-height:1.6;">Tu as cr&eacute;&eacute; un compte avec l'adresse <b>{{ .NewEmail }}</b>. Clique ci-dessous pour la confirmer : tes signalements et tes avis seront conserv&eacute;s.</p>
+      <p style="margin:0 0 24px 0;font-size:16px;line-height:1.6;">L'adresse <b>{{ .NewEmail }}</b> va &ecirc;tre associ&eacute;e &agrave; ton compte. Saisis ce code sur le site, ou clique sur le bouton : tes signalements et tes avis sont conserv&eacute;s.</p>
+      <p style="margin:0 0 8px 0;font-size:14px;color:#6b7a70;">Ton code de confirmation :</p>
+      <p style="margin:0 0 24px 0;padding:14px 0;text-align:center;background:#f5f2e9;border-radius:12px;font:bold 34px/1 'Courier New',monospace;letter-spacing:8px;color:#2f4a3a;">{{ .Token }}</p>
       <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 26px 0;"><tr><td bgcolor="#2f4a3a" style="border-radius:999px;">
-        <a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:15px 30px;font:bold 16px Arial,Helvetica,sans-serif;color:#ffffff;text-decoration:none;border-radius:999px;">Confirmer mon adresse</a>
+        <a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:15px 30px;font:bold 16px Arial,Helvetica,sans-serif;color:#ffffff;text-decoration:none;border-radius:999px;">Confirmer avec le bouton</a>
       </td></tr></table>
-      
-      <p style="margin:0 0 6px 0;font-size:13px;line-height:1.5;color:#6b7a70;">Le bouton ne fonctionne pas ? Copie ce lien dans ton navigateur :</p>
-      <p style="margin:0 0 22px 0;font-size:12px;line-height:1.5;word-break:break-all;"><a href="{{ .ConfirmationURL }}" style="color:#3e6f8e;">{{ .ConfirmationURL }}</a></p>
-      <p style="margin:0;padding-top:16px;border-top:1px solid #e6e0d0;font-size:13px;line-height:1.5;color:#6b7a70;">Ce lien est valable 24 heures. Si tu n'es pas &agrave; l'origine de cette demande, ignore cet e-mail : ton compte ne sera pas activ&eacute;.</p>
+      <p style="margin:0;padding-top:16px;border-top:1px solid #e6e0d0;font-size:13px;line-height:1.5;color:#6b7a70;">Le code est valable une heure. Si tu n'es pas &agrave; l'origine de cette demande, ignore cet e-mail : rien ne sera modifi&eacute;.</p>
     </td></tr>
     <tr><td style="padding:18px 8px 0 8px;font:12px/1.5 Arial,Helvetica,sans-serif;color:#8a948d;text-align:center;">
       Tu re&ccedil;ois ce message parce qu'une adresse e-mail a &eacute;t&eacute; utilis&eacute;e sur le site <b>Pithiviers &middot; Signalements</b>.<br>Nous n'envoyons aucun e-mail publicitaire.

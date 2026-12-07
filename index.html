@@ -171,11 +171,7 @@
         <button class="btn" type="button" id="btnChangeEmail">Changer mon e-mail</button>
         <button class="btn" type="button" id="btnChangePass">Changer mon mot de passe</button>
       </div>
-      <form class="inline-form" id="emailForm" hidden novalidate>
-        <input id="ceEmail" type="email" autocomplete="email" maxlength="254" placeholder="Nouvelle adresse e-mail" aria-label="Nouvelle adresse e-mail">
-        <button class="btn primary" type="submit">Envoyer le lien</button>
-      </form>
-      <p class="hint">Chaque changement t'envoie un e-mail de confirmation : rien n'est modifié tant que tu n'as pas cliqué sur le lien.</p>
+      <p class="hint">Pour ta sécurité, chaque changement est confirmé par un code à 6 chiffres envoyé par e-mail. Tu le saisis ici, sur le site.</p>
       <div class="actions left">
         <button class="btn danger" type="button" id="btnLogout">Se déconnecter</button>
       </div>
@@ -199,6 +195,42 @@
     </div>
     <p class="err" id="accErr" role="alert"></p>
     <div class="actions"><button class="btn primary" type="button" data-close>Fermer</button></div>
+  </div>
+</dialog>
+
+<!-- Changer le mot de passe / l'e-mail : confirmation par code reçu par e-mail -->
+<dialog id="dlgSecure" aria-labelledby="secTitle">
+  <div class="dlg">
+    <h2 id="secTitle">Confirmation</h2>
+    <div data-step="send">
+      <p class="lead" id="secSendTxt"></p>
+      <p class="err" id="secErr1" role="alert"></p>
+      <div class="actions"><button class="btn ghost" type="button" data-close>Annuler</button><button class="btn primary" type="button" id="secSend">Envoyer le code par e-mail</button></div>
+    </div>
+    <form data-step="code" id="secCodeForm" hidden autocomplete="off" novalidate>
+      <p class="lead" id="secCodeTxt"></p>
+      <div class="field"><label for="secCode">Code reçu par e-mail</label><input id="secCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" pattern="[0-9]*" placeholder="123456"></div>
+      <p class="err" id="secErr2" role="alert"></p>
+      <div class="actions"><button class="btn ghost" type="button" id="secResend">Renvoyer le code</button><button class="btn primary" type="submit">Valider le code</button></div>
+    </form>
+    <form data-step="newpass" id="secPassForm" hidden autocomplete="off" novalidate>
+      <p class="lead">Code vérifié. Choisis ton nouveau mot de passe.</p>
+      <div class="field"><label for="secPass">Nouveau mot de passe (10 caractères minimum)</label><input id="secPass" type="password" maxlength="72" autocomplete="new-password"></div>
+      <p class="err" id="secErr3" role="alert"></p>
+      <div class="actions"><button class="btn primary" type="submit">Enregistrer le mot de passe</button></div>
+    </form>
+    <form data-step="newmail" id="secMailForm" hidden autocomplete="off" novalidate>
+      <p class="lead">Code vérifié. Quelle adresse e-mail veux-tu associer à ce compte à la place de l'ancienne ?</p>
+      <div class="field"><label for="secMail">Nouvelle adresse e-mail</label><input id="secMail" type="email" maxlength="254" autocomplete="email"></div>
+      <p class="err" id="secErr4" role="alert"></p>
+      <div class="actions"><button class="btn primary" type="submit">Envoyer le code à cette adresse</button></div>
+    </form>
+    <form data-step="mailcode" id="secMailCodeForm" hidden autocomplete="off" novalidate>
+      <p class="lead" id="secMailCodeTxt"></p>
+      <div class="field"><label for="secMailCode">Code reçu sur la nouvelle adresse</label><input id="secMailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" pattern="[0-9]*" placeholder="123456"></div>
+      <p class="err" id="secErr5" role="alert"></p>
+      <div class="actions"><button class="btn primary" type="submit">Confirmer le changement</button></div>
+    </form>
   </div>
 </dialog>
 

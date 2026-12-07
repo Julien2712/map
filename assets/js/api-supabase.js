@@ -154,12 +154,26 @@ Pith.backends.supabase = (() => {
     async signIn({ email, password }) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.signInWithPassword({ email, password, ...(captchaToken ? { options: { captchaToken } } : {}) })); await refreshUser(); },
     async signOut() { await sb.auth.signOut(); await refreshUser(); },
     async resetPassword(email) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname + '?type=recovery', ...(captchaToken ? { captchaToken } : {}) }), 'Envoi impossible.'); },
-    /* Changement de mot de passe : on réutilise le lien « mot de passe oublié » envoyé à l'adresse du compte (confirmation par e-mail à chaque fois). */
-    async requestPasswordChange() { if (!cur.email) throw new Error('Connecte-toi d’abord.'); return this.resetPassword(cur.email); },
+    /* Changement de mot de passe / d'e-mail : code à 6 chiffres envoyé à l'adresse actuelle, saisi sur le site. */
+    async sendCode() {
+      if (ghost() || cur.anonymous || !cur.email) throw new Error('Connecte-toi d’abord.');
+      const captchaToken = await Pith.captcha.token();
+      check(await sb.auth.signInWithOtp({ email: cur.email, options: { shouldCreateUser: false, ...(captchaToken ? { captchaToken } : {}) } }), 'Envoi impossible, réessaie dans une minute.');
+    },
+    async verifyCode(code) {
+      if (!/^\d{6,10}$/.test(code)) throw new Error('Le code est composé de chiffres uniquement.');
+      check(await sb.auth.verifyOtp({ email: cur.email, token: code, type: 'email' }), 'Code incorrect ou expiré.');
+      await refreshUser();
+    },
     async changeEmail(email) {
       if (ghost() || cur.anonymous) throw new Error('Connecte-toi d’abord.');
-      check(await sb.auth.updateUser({ email }, { emailRedirectTo: location.origin + location.pathname + '?confirmed=change' }), 'Changement impossible.');
+      check(await sb.auth.updateUser({ email }), 'Changement impossible.');
       return { pending: true };
+    },
+    async confirmNewEmail(email, code) {
+      if (!/^\d{6,10}$/.test(code)) throw new Error('Le code est composé de chiffres uniquement.');
+      check(await sb.auth.verifyOtp({ email, token: code, type: 'email_change' }), 'Code incorrect ou expiré.');
+      await refreshUser();
     },
     async updatePassword(pw) { check(await sb.auth.updateUser({ password: pw }), 'Changement impossible.'); },
     async exportData() { if (ghost()) return { info: 'Aucune donnée : ce navigateur n’a encore ni session, ni signalement, ni avis.' }; return check(await sb.rpc('export_my_data'), 'Export impossible.'); },
