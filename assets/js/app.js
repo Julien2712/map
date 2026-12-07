@@ -596,7 +596,7 @@
     const flagged = reports.filter(r => r.hidden || r.flags > 0);
     $('#admFlagCount').textContent = flagged.length ? `(${flagged.length})` : '';
     $('#adminFlagged').innerHTML = flagged.length ? flagged.map(repRow).join('') : '<span class="hint">Rien à examiner : aucune alerte d’abus pour le moment.</span>';
-    const all = reports.filter(r => !flagged.includes(r)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100);
+    const all = reports.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100);
     $('#adminAll').innerHTML = all.length ? all.map(repRow).join('') : '<span class="hint">Aucun signalement.</span>';
     try {
       const users = await api.adminListUsers();
