@@ -10,12 +10,12 @@ Ce guide est fait pour toi, même si tu n'es pas à l'aise avec l'informatique. 
 Mot de passe oublié ? Clique sur « Mot de passe oublié » : un e-mail t'est envoyé.
 
 ## 2. Ce que voit un visiteur
-Tout le monde peut signaler un problème **sans compte** et voir tous les signalements. Les signalements sont **publics tout de suite**, sans validation. Seules les **photos** sont cachées au public tant que tu ne les as pas validées.
+Tout le monde peut signaler un problème **sans compte** et voir tous les signalements. Les signalements sont **publics tout de suite**, sans validation. Seules les **photos** (4 au maximum par signalement) sont cachées au public tant que tu ne les as pas validées.
 
 ## 3. Valider les photos (à faire régulièrement)
 1. Ouvre **Administration**.
-2. Rubrique **Photos à valider** : chaque photo apparaît avec le titre du signalement.
-3. Clique **Valider** si la photo est correcte (un problème de voirie, de propreté, etc.).
+2. Rubrique **Photos à valider** : chaque photo apparaît avec le titre du signalement. Clique sur la miniature pour l'**agrandir**.
+3. Clique **Valider** si la photo est correcte (un problème de voirie, de propreté, etc.). Chaque photo se valide ou se refuse séparément.
 4. Clique **Refuser** si on y voit des visages, des plaques d'immatriculation, des enfants, ou un contenu choquant. Le signalement reste en ligne, sans la photo.
 
 ## 4. Traiter un contenu abusif
@@ -26,11 +26,12 @@ Rubrique **À examiner** :
 
 ## 5. Marquer un problème comme réparé
 1. Clique sur le signalement (carte ou liste).
-2. Bouton **Marquer réparé**. Il disparaît de la carte, mais reste visible avec « Voir les réparés ».
-3. Le **Rouvrir** est possible si le problème revient.
+2. Bouton **Marquer réparé**. Il disparaît aussitôt de la carte et de la liste pour les visiteurs.
+3. Il est **supprimé automatiquement 24 heures plus tard**, avec ses photos.
+4. Pendant ces 24 h, tu peux le retrouver dans **Administration > Tous les signalements** (le délai restant est indiqué) et cliquer **Rouvrir** : il revient en ligne et la suppression est annulée.
 L'auteur du signalement est prévenu à sa prochaine visite sur le site.
 
-À savoir : si plusieurs visiteurs cliquent « Réparé ou faux », le site le marque tout seul comme **probablement réparé**.
+À savoir : si plusieurs visiteurs cliquent « Réparé ou faux », le site le marque tout seul comme **réparé**, avec le même délai de 24 h avant suppression.
 
 ## 6. Modifier, masquer ou supprimer
 Sur la fiche d'un signalement, tu as les boutons **Modifier**, **Masquer** (invisible du public mais conservé) et **Supprimer** (définitif).
