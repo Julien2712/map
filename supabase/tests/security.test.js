@@ -15,6 +15,7 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   await admin.query(sql('stub.sql'));
   await admin.query(sql('supabase/migrations/20261205000000_init.sql'));
   await admin.query(sql('supabase/migrations/20261206000000_photos.sql'));
+  await admin.query(sql('supabase/migrations/20261207000000_harden_trigger_functions.sql'));
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
 
