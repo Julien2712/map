@@ -207,6 +207,12 @@ ligne2',48.17,2.25)`);
   r = await as('authenticated', anonJ(G), `delete from storage.objects where name='${G}/${u1}.jpg'`); ok('G supprime sa photo', r.count === 1, r);
   r = await as('authenticated', userJ(ADM), `delete from storage.objects where name like '${G}/%'`); ok('l\'admin supprime les photos des autres', r.count === 5, r);
 
+  // --- durcissement : fonctions de déclencheur non appelables par les clients
+  r = await admin.query(`select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and has_function_privilege('anon', p.oid, 'execute') order by 1`);
+  ok('anon : seule nearby_reports est exécutable', r.rows.length === 1 && r.rows[0].proname === 'nearby_reports', r.rows);
+  r = await admin.query(`select count(*)::int n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.prorettype='trigger'::regtype and has_function_privilege('authenticated', p.oid, 'execute')`);
+  ok('authenticated : aucun déclencheur exécutable directement', r.rows[0].n === 0, r.rows);
+
   console.log(`\n=== ${pass} réussis, ${fail} échoués ===`);
   await admin.end(); await pg.stop(); process.exit(fail ? 1 : 0);
 })().catch(e => { console.error('ERREUR', e); process.exit(2); });
