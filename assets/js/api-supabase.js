@@ -55,8 +55,14 @@ Pith.backends.supabase = (() => {
     const list = raw || [], ids = list.map(r => r.id).filter(utils.isUuid);
     if (!ids.length) return [];
     const ph = (await sb.from('report_photos').select('id,report_id,path,approved').in('report_id', ids).order('created_at')).data || [];
+    /* Photos privées : un lien temporaire (2 h) par photo, que le serveur n'accorde que si on a le droit de la voir. */
+    const signed = new Map(), paths = ph.map(x => x.path).filter(x => typeof x === 'string' && model.PATH.test(x));
+    if (paths.length) {
+      const sg = await sb.storage.from('report-photos').createSignedUrls(paths, 7200);
+      for (const x of (sg.data || [])) if (x && !x.error && x.path && x.signedUrl) signed.set(x.path, x.signedUrl);
+    }
     const by = new Map();
-    for (const x of ph) { if (!by.has(x.report_id)) by.set(x.report_id, []); by.get(x.report_id).push({ id: x.id, path: x.path, approved: x.approved === true }); }
+    for (const x of ph) { if (!by.has(x.report_id)) by.set(x.report_id, []); by.get(x.report_id).push({ id: x.id, path: x.path, approved: x.approved === true, signed: signed.get(x.path) }); }
     return list.map(r => model.fromRow({ ...r, photos: by.get(r.id) || [] })).filter(Boolean);
   }
   const one = async id => (await withPhotos([check(await sb.from('reports').select(COLS).eq('id', id).single())]))[0];

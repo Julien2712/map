@@ -37,16 +37,20 @@ Pith.model = (() => {
 
   /* Adresse d'une photo, uniquement si elle respecte un format strict (jamais d'URL libre venant du serveur). */
   const PATH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
-  function photoUrl(path, local) {
-    if (typeof path === 'string' && PATH.test(path) && /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(config.SUPABASE_URL))
-      return `${config.SUPABASE_URL}/storage/v1/object/public/report-photos/${path}`;
+  /* En ligne, les photos sont privées : l'adresse est un lien temporaire signé délivré par Supabase
+     (…/object/sign/report-photos/<chemin>?token=…). On ne l'accepte que s'il vise bien ce chemin, sur notre projet. */
+  function photoUrl(path, local, signed) {
+    if (typeof path === 'string' && PATH.test(path) && /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(config.SUPABASE_URL)
+        && typeof signed === 'string' && signed.length < 2000 && signed.startsWith(`${config.SUPABASE_URL}/storage/v1/object/sign/report-photos/${path}?token=`)
+        && /^[A-Za-z0-9._~%=&-]+$/.test(signed.slice(signed.indexOf('?') + 1)))
+      return signed;
     if (typeof local === 'string' && local.length < 700000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(local)) return local;
     return '';
   }
   /* Jusqu'à 4 photos, chacune avec sa propre adresse validée et son état (validée ou non). */
   function photoList(v) {
     if (!Array.isArray(v)) return [];
-    return v.slice(0, 4).map(x => x && typeof x === 'object' ? { id: utils.isUuid(x.id) ? x.id : '', url: photoUrl(x.path, x.photo), approved: x.approved === true } : null)
+    return v.slice(0, 4).map(x => x && typeof x === 'object' ? { id: utils.isUuid(x.id) ? x.id : '', url: photoUrl(x.path, x.photo, x.signed), approved: x.approved === true } : null)
       .filter(x => x && x.id && x.url);
   }
 

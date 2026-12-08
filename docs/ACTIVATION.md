@@ -20,6 +20,18 @@ Dans le tableau de bord Supabase :
 
 Important : active le côté Supabase **et** la clé de site en même temps. Si l'un des deux manque, les signalements anonymes échouent.
 
+## D. Photos privées + suppression réelle des fichiers (à faire dans cet ordre)
+
+Les photos ne sont plus publiques : elles s'affichent par des liens temporaires (2 h) accordés par Supabase seulement si tu as le droit de les voir. Et quand une photo disparaît (réparé purgé, refus, suppression, compte effacé), son fichier est vraiment supprimé.
+
+1. **SQL Editor** : colle et lance `supabase/migrations/20261208000000_private_photos_and_file_purge.sql`.
+2. **Edge Functions → Deploy a new function → Via Editor** : nom `purge-photos`, colle le contenu de `supabase/functions/purge-photos/index.ts`.
+   Dans les réglages de la fonction, **désactive « Verify JWT »** (elle n'accepte aucune donnée : elle vide seulement la file des photos déjà supprimées). Clique sur Deploy.
+3. **SQL Editor** : lance `supabase/schedule-photo-purge.sql` (active `pg_net` et planifie l'appel toutes les 15 min).
+4. Vérifie : `select count(*) from public.photo_trash;` puis, après 15 min, la valeur doit retomber à 0. Test immédiat possible : Edge Functions → purge-photos → Test.
+
+À savoir : aucune clé secrète n'est à copier. Supabase donne lui-même sa clé de service à la fonction.
+
 ## C. Rappels de sécurité
 - La clé `sb_secret_…` partagée plus tôt en discussion doit être **régénérée** (Supabase > Project Settings > API Keys) : elle ne doit jamais apparaître dans le dépôt.
 - Premier administrateur : après création et confirmation du compte, exécute la requête SQL d'admin déjà fournie dans le SQL Editor.

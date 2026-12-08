@@ -11,7 +11,8 @@ where n.nspname in ('public','private') and has_function_privilege('anon', p.oid
 -- 4) Fonctions SECURITY DEFINER sans search_path figé : attendu = aucune ligne
 select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace
 where n.nspname in ('public','private') and p.prosecdef and (p.proconfig is null or not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'));
--- 5) Bucket photos : attendu = public false (ou lecture via policies), limite de taille et types image
+-- 5) Bucket photos : attendu = public FALSE (photos privées), 400000 octets, image/jpeg
+-- 5b) Table photo_trash : attendu = rls true et aucun droit pour anon/authenticated (voir requête 2 : elle ne doit pas apparaître)
 select id, public, file_size_limit, allowed_mime_types from storage.buckets;
 -- 6) Comptes administrateurs : attendu = toi et ton père uniquement
 select u.email, p.role from public.profiles p join auth.users u on u.id = p.id where p.role = 'admin';

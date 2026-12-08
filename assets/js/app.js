@@ -205,8 +205,11 @@
     $('#btnAdminOpen').hidden = !isAdmin();
     if (selectedId && !reports.some(r => r.id === selectedId)) selectedId = null;
     render();
-    notifyRepaired();
+    notifyRepaired(); lastLoad = Date.now();
   }
+  /* Les liens de photos sont temporaires (2 h) : on recharge au retour sur l'onglet s'ils vieillissent. */
+  let lastLoad = Date.now();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastLoad > 3600e3 && !busy) loadAll().catch(() => {}); });
 
   /* ========= Filtres, liste, fiche ========= */
   $('#chips').addEventListener('click', ev => {
