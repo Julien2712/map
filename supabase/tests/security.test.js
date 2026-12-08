@@ -19,6 +19,7 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   await admin.query(sql('supabase/migrations/20261207000001_multi_photos_and_resolved_cleanup.sql'));
   await admin.query(sql('supabase/migrations/20261207000002_photo_count_probe.sql'));
   await admin.query(sql('supabase/migrations/20261208000000_private_photos_and_file_purge.sql'));
+  await admin.query(sql('supabase/migrations/20261208000001_revoke_private_internal_functions.sql'));
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
 
@@ -246,6 +247,10 @@ ligne2',48.17,2.25)`);
   r = await as('authenticated', anonJ(G), `select * from public.photo_trash`); ok('la file de suppression est invisible des connectés', !!r.err, r);
   r = await as('authenticated', userJ(ADM), `select * from public.photo_trash`); ok('même un admin ne lit pas la file via l\'API', !!r.err, r);
   r = await as('authenticated', anonJ(G), `insert into public.photo_trash (path) values ('${G}/${u1}.jpg')`); ok('on ne peut pas écrire dans la file', !!r.err, r);
+  r = await admin.query(`select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('public','private') and (p.prorettype='trigger'::regtype or p.proname='refresh_votes') and (has_function_privilege('anon',p.oid,'execute') or has_function_privilege('authenticated',p.oid,'execute'))`);
+  ok('aucune fonction interne/déclencheur exécutable par les clients', r.rows.length === 0, r.rows);
+  r = await admin.query(`select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('public','private') and has_function_privilege('anon',p.oid,'execute') order by 1`);
+  ok('anon n\'exécute que nearby_reports', r.rows.length === 1 && r.rows[0].proname === 'nearby_reports', r.rows);
   r = await admin.query(`select public from storage.buckets where id='report-photos'`); ok('le bucket de photos est privé', r.rows[0].public === false, r.rows);
   // lecture signée : le public ne peut lire que les fichiers de photos validées
   const SP = (await as('authenticated', anonJ(G), `insert into public.reports (title,category,severity,place,lat,lng) values ('Signed','voirie',2,'Rue',48.17,2.25) returning id`)).rows[0].id;
