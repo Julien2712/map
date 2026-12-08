@@ -473,5 +473,14 @@ img.photo,.photo-item img{cursor:zoom-in}
 *::-webkit-scrollbar-thumb{background:var(--line);border:3px solid transparent;background-clip:content-box;border-radius:999px}
 *::-webkit-scrollbar-thumb:hover{background:var(--ink-soft);background-clip:content-box}
 *::-webkit-scrollbar-corner{background:transparent}
-dialog{overflow-y:auto}
 @supports (-moz-appearance:none){*{scrollbar-width:thin;scrollbar-color:var(--line) transparent}}
+
+/* Défilement des fenêtres : c'est le contenu (.dlg) qui défile, décalé de 14 px du haut et du bas de la fenêtre arrondie,
+   donc la barre ne touche jamais les angles et ne dépasse jamais. */
+dialog{overflow:hidden}
+dialog>.dlg{margin:14px 0;padding-top:10px;padding-bottom:10px;max-height:calc(100dvh - 24px - 28px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+#dlgAdmin>.dlg{padding:18px 30px 16px 34px}
+#dlgAdmin .dlg>.sect:first-of-type{margin-top:18px}
+@media (max-width:760px){#dlgAdmin>.dlg{padding:14px 12px 12px 16px}}
+/* Firefox & dérivés (Zen…) : barre fine aux couleurs du site */
+@supports (-moz-appearance:none){*{scrollbar-width:thin;scrollbar-color:#cdc5ac transparent}}
