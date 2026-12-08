@@ -44,11 +44,27 @@
   /* ========= Données affichées ========= */
   const byPriority = (a, b) => (b.severity - a.severity) || ((b.up - b.down) - (a.up - a.down)) || b.createdAt.localeCompare(a.createdAt);
 
+  /* Tris disponibles (liste et administration). Chaque tri départage les égalités par priorité puis par date. */
+  const net = r => r.up - r.down;
+  const newest = (a, b) => b.createdAt.localeCompare(a.createdAt);
+  const SORT_LABELS = {
+    prio: 'Priorité (gravité puis avis)', recent: 'Plus récents', oldest: 'Plus anciens',
+    confirmed: 'Plus confirmés (indice de confiance)', unconfirmed: 'Moins confirmés (à vérifier)', votes: 'Plus d’avis (les plus discutés)',
+    sev: 'Plus dangereux d’abord', sevlow: 'Moins graves d’abord', photo: 'Avec photo d’abord', place: 'Lieu (A → Z)'
+  };
   const SORTS = {
     prio: byPriority,
-    recent: (a, b) => b.createdAt.localeCompare(a.createdAt),
-    confirmed: (a, b) => ((b.up - b.down) - (a.up - a.down)) || (b.severity - a.severity) || b.createdAt.localeCompare(a.createdAt)
+    recent: newest,
+    oldest: (a, b) => a.createdAt.localeCompare(b.createdAt),
+    confirmed: (a, b) => (model.confidence(b).level - model.confidence(a).level) || (net(b) - net(a)) || byPriority(a, b),
+    unconfirmed: (a, b) => (model.confidence(a).level - model.confidence(b).level) || (net(a) - net(b)) || byPriority(a, b),
+    votes: (a, b) => ((b.up + b.down) - (a.up + a.down)) || byPriority(a, b),
+    sev: (a, b) => (b.severity - a.severity) || newest(a, b),
+    sevlow: (a, b) => (a.severity - b.severity) || newest(a, b),
+    photo: (a, b) => (b.photos.some(p => p.approved) - a.photos.some(p => p.approved)) || byPriority(a, b),
+    place: (a, b) => a.place.localeCompare(b.place, 'fr', { sensitivity: 'base' }) || newest(a, b)
   };
+  const sortOptions = sel => Object.entries(SORT_LABELS).map(([k, l]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
 
   function visible(ignoreSeverity = false) {
     const q = filter.q.toLowerCase();
@@ -223,6 +239,7 @@
     const b = ev.target.closest('[data-sev]'); if (!b) return;
     const s = Number(b.dataset.sev); filter.sev = filter.sev === s ? null : s; render();
   });
+  $('#sort').innerHTML = sortOptions('prio');
   $('#sort').addEventListener('change', ev => { filter.sort = SORTS[ev.target.value] ? ev.target.value : 'prio'; render(); });
   $('#search').addEventListener('input', ev => { filter.q = ev.target.value.trim().slice(0, 60); render(); });
   $('#list').addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) select(b.dataset.id); });
@@ -578,6 +595,9 @@
   }
 
   /* ========= Administration ========= */
+  let admSort = 'recent';
+  $('#admSort').innerHTML = sortOptions('recent');
+  $('#admSort').addEventListener('change', ev => { admSort = SORTS[ev.target.value] ? ev.target.value : 'recent'; renderAdmin(); });
   const repRow = r => {
     const c = cats[r.category];
     const thumbs = r.photos.map(ph => ph.url ? `<span class="athumb${ph.approved ? '' : ' pend'}" title="${ph.approved ? 'Photo validée' : 'Photo en attente de validation'}"><img class="photo" src="${esc(ph.url)}" alt="Photo de « ${esc(r.title)} »" referrerpolicy="no-referrer" loading="lazy">${ph.approved ? '' : '<i>en attente</i>'}</span>` : '').join('');
@@ -644,7 +664,7 @@
     const flagged = reports.filter(r => r.hidden || r.flags > 0);
     $('#admFlagCount').textContent = flagged.length ? `(${flagged.length})` : '';
     $('#adminFlagged').innerHTML = flagged.length ? flagged.map(repRow).join('') : '<span class="hint">Rien à examiner : aucune alerte d’abus pour le moment.</span>';
-    const all = reports.filter(r => !flagged.includes(r)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100);
+    const all = reports.filter(r => !flagged.includes(r)).sort(SORTS[admSort] || newest).slice(0, 100);
     $('#adminAll').innerHTML = all.length ? all.map(repRow).join('') : `<span class="hint">${flagged.length ? 'Aucun autre signalement : tous sont déjà dans « À examiner » ci-dessus.' : 'Aucun signalement.'}</span>`;
     try {
       const users = await api.adminListUsers();

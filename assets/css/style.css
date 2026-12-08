@@ -511,3 +511,7 @@ dialog>.dlg{margin:14px 0;padding-top:10px;padding-bottom:10px;max-height:calc(1
 .state-tag.warn{color:var(--danger);border-color:currentColor}
 @media (max-width:560px){.admin-item .ai-top{flex-direction:column-reverse}.admin-item .ai-thumbs{justify-content:flex-start;max-width:none}}
 .admin-item .state-tag,.admin-item .sev-tag{margin-left:0}
+
+#dlgAdmin .admsort{margin:12px 0 0}
+.sortrow span{white-space:nowrap;flex:none}
+.sortrow select{min-width:0;width:100%;text-overflow:ellipsis}

@@ -20,7 +20,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=24">
+<link rel="stylesheet" href="assets/css/style.css?v=25">
 </head>
 <body>
 
@@ -52,7 +52,7 @@
     <div class="strip three" id="strip" role="group" aria-label="Filtrer par gravité"></div>
     <input class="search" id="search" type="search" placeholder="Rechercher une rue, un problème…" aria-label="Rechercher" maxlength="60" autocomplete="off">
     <label class="sortrow" for="sort"><span>Trier par</span>
-      <select id="sort" aria-label="Ordre d'affichage"><option value="prio">Priorité (gravité puis avis)</option><option value="recent">Plus récents</option><option value="confirmed">Plus confirmés</option></select></label>
+      <select id="sort" aria-label="Ordre d'affichage"></select></label>
     <div class="chips" id="chips" role="group" aria-label="Filtrer par type de problème"></div>
   </div>
   <div class="panel-body" id="list"></div>
@@ -315,6 +315,7 @@
     <h3 class="sect">À examiner <span class="hint" id="admFlagCount"></span></h3>
     <div class="admin-list" id="adminFlagged"></div>
     <h3 class="sect">Tous les signalements</h3>
+    <label class="sortrow admsort" for="admSort"><span>Trier par</span><select id="admSort" aria-label="Trier les signalements"></select></label>
     <div class="admin-list" id="adminAll"></div>
     <h3 class="sect">Utilisateurs avec compte</h3>
     <div class="admin-list" id="adminUsers"></div>
