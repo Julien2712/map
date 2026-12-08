@@ -20,7 +20,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=25">
+<link rel="stylesheet" href="assets/css/style.css?v=26">
 </head>
 <body>
 
@@ -266,7 +266,10 @@
 <!-- Aide au premier lancement -->
 <dialog id="dlgPhoto" class="dlg-photo" aria-label="Photo en grand">
   <button class="legal-x" type="button" data-close aria-label="Fermer">×</button>
+  <button class="lb-nav lb-prev" id="lbPrev" type="button" aria-label="Photo précédente" hidden></button>
   <img id="bigPhoto" alt="Photo du problème signalé" referrerpolicy="no-referrer">
+  <button class="lb-nav lb-next" id="lbNext" type="button" aria-label="Photo suivante" hidden></button>
+  <span class="lb-count" id="lbCount" aria-live="polite" hidden></span>
 </dialog>
 
 <dialog id="dlgLegal" class="dlg-legal" aria-label="Informations légales">

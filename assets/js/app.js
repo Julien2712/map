@@ -607,7 +607,7 @@
         <b class="ai-title">${esc(r.title)}</b>
         <span class="meta2">📍 ${esc(r.place)} · ${esc(ago(r.createdAt))} · ${Number(r.up)} 👍 ${Number(r.down)} 👎${r.status === 'resolved' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}</span>
         ${r.description ? `<p class="ai-desc">${esc(r.description)}</p>` : '<p class="ai-desc none">Pas de description.</p>'}
-      </div>${thumbs ? `<div class="ai-thumbs">${thumbs}</div>` : ''}</div>
+      </div>${thumbs ? `<div class="ai-thumbs${r.photos.length > 1 ? ' multi' : ''}">${thumbs}${r.photos.length > 1 ? `<b class="acount" aria-hidden="true">${r.photos.length} photos</b>` : ''}</div>` : ''}</div>
       <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
       : `<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}
       <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div></div>`;
@@ -716,14 +716,31 @@
     d.addEventListener('click', ev => { if (ev.target === d || ev.target.closest('[data-close]')) d.close(); });
   });
 
-  /* ========= Photo en grand au clic ========= */
+  /* ========= Photo en grand au clic (avec flèches s'il y a plusieurs photos) ========= */
+  let lbList = [], lbIdx = 0;
+  const okSrc = src => /^(https:|blob:|data:image\/)/.test(src || '');
+  function lbShow(i) {
+    const im = lbList[i]; if (!im || !okSrc(im.src)) return;
+    lbIdx = i; $('#bigPhoto').src = im.src; $('#bigPhoto').alt = im.alt || 'Photo';
+    $('#lbPrev').hidden = i <= 0; $('#lbNext').hidden = i >= lbList.length - 1;     // flèche gauche : s'il y a des photos à gauche ; droite : à droite
+    $('#lbCount').hidden = lbList.length < 2; $('#lbCount').textContent = `${i + 1} / ${lbList.length}`;
+  }
+  const lbMove = d => { if ($('#dlgPhoto').open && lbList[lbIdx + d]) lbShow(lbIdx + d); };
   document.addEventListener('click', ev => {
     const im = ev.target.closest && ev.target.closest('img.photo, .photo-item img');
-    if (!im || !im.src || !/^(https:|blob:|data:image\/)/.test(im.src)) return;
-    $('#bigPhoto').src = im.src; $('#bigPhoto').alt = im.alt || 'Photo';
+    if (!im || !okSrc(im.src)) return;
+    const box = im.closest('.gallery, .ai-thumbs');
+    lbList = box ? [...box.querySelectorAll('img.photo')].filter(x => okSrc(x.src)) : [im];
+    lbShow(Math.max(0, lbList.indexOf(im)));
     $('#dlgPhoto').showModal();
   });
-  $('#dlgPhoto').addEventListener('close', () => { $('#bigPhoto').removeAttribute('src'); });
+  $('#lbPrev').addEventListener('click', () => lbMove(-1));
+  $('#lbNext').addEventListener('click', () => lbMove(1));
+  $('#dlgPhoto').addEventListener('keydown', ev => { if (ev.key === 'ArrowLeft') { lbMove(-1); ev.preventDefault(); } else if (ev.key === 'ArrowRight') { lbMove(1); ev.preventDefault(); } });
+  let lbX = null;   // balayage au doigt
+  $('#dlgPhoto').addEventListener('touchstart', ev => { lbX = ev.touches[0].clientX; }, { passive: true });
+  $('#dlgPhoto').addEventListener('touchend', ev => { if (lbX == null) return; const dx = ev.changedTouches[0].clientX - lbX; lbX = null; if (Math.abs(dx) > 50) lbMove(dx < 0 ? 1 : -1); }, { passive: true });
+  $('#dlgPhoto').addEventListener('close', () => { $('#bigPhoto').removeAttribute('src'); lbList = []; });
 
   /* ========= Pages légales en fenêtre par-dessus le site ========= */
   const LEGAL_OK = /^legal\/(mentions-legales|confidentialite|cgu|cookies)\.html$/;

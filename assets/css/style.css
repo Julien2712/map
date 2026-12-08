@@ -515,3 +515,25 @@ dialog>.dlg{margin:14px 0;padding-top:10px;padding-bottom:10px;max-height:calc(1
 #dlgAdmin .admsort{margin:12px 0 0}
 .sortrow span{white-space:nowrap;flex:none}
 .sortrow select{min-width:0;width:100%;text-overflow:ellipsis}
+
+/* Photo en grand : flèches et compteur */
+.lb-nav{position:absolute;top:50%;transform:translateY(-50%);z-index:2;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.4);background:rgba(0,0,0,.55);color:#fff;cursor:pointer;display:grid;place-items:center;padding:0}
+.lb-nav[hidden],.lb-count[hidden]{display:none}
+.lb-nav:hover{background:rgba(0,0,0,.75)}
+.lb-nav::before{content:"";width:11px;height:11px;border:solid currentColor;border-width:0 0 3px 3px;border-radius:1px}
+.lb-prev{left:12px}.lb-prev::before{transform:translateX(2px) rotate(45deg)}
+.lb-next{right:12px}.lb-next::before{transform:translateX(-2px) rotate(-135deg)}
+.lb-count{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:rgba(0,0,0,.6);color:#fff;font-size:12px;font-weight:700;padding:3px 12px;border-radius:999px;pointer-events:none}
+
+/* Administration : plusieurs photos = une pile façon album (seule la première est visible) */
+.admin-item .ai-thumbs{position:relative;display:block;width:80px;height:80px;max-width:none;flex:none}
+.admin-item .ai-thumbs .athumb{position:absolute;inset:0;width:auto;height:auto}
+.admin-item .ai-thumbs .athumb:not(:first-child){display:none}
+.admin-item .ai-thumbs.multi{margin-right:10px;margin-bottom:6px}
+.admin-item .ai-thumbs.multi::before,.admin-item .ai-thumbs.multi::after{content:"";position:absolute;inset:0;border-radius:12px;border:1px solid var(--line);background:var(--paper-2)}
+.admin-item .ai-thumbs.multi::before{transform:translate(10px,-1px) rotate(6deg)}
+.admin-item .ai-thumbs.multi::after{transform:translate(5px,3px) rotate(3deg)}
+.admin-item .ai-thumbs.multi .athumb:first-child{z-index:1}
+.admin-item .acount{position:absolute;z-index:2;left:6px;top:6px;background:rgba(31,43,35,.88);color:#fff;font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;pointer-events:none}
+@media (max-width:560px){.admin-item .ai-thumbs{margin-right:14px}}
+#dlgAdmin .admin-item .acount{font-size:10px;font-weight:700;margin:0}
