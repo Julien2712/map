@@ -1,7 +1,7 @@
 'use strict';
 /* Service worker : permet d'installer le site sur l'écran d'accueil et de l'ouvrir même sans réseau.
    Seul le contenu du site lui-même est mis en cache (jamais la base de données ni les tuiles de carte). */
-const CACHE = 'pith-v22';
+const CACHE = 'pith-v23';
 const SHELL = ['./', 'index.html', 'assets/css/style.css', 'assets/css/fonts.css', 'assets/vendor/leaflet/leaflet.css',
   'assets/vendor/leaflet/leaflet.js', 'assets/js/config.js', 'assets/js/utils.js', 'assets/js/model.js', 'assets/js/api-local.js',
   'assets/js/api-supabase.js', 'assets/js/captcha.js', 'assets/js/theme.js', 'assets/js/api.js', 'assets/js/app.js', 'assets/img/logo.svg'];
