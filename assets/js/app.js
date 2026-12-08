@@ -241,11 +241,11 @@
         replace(await api.vote(r.id, next)); next ? myVotes.set(r.id, next) : myVotes.delete(r.id);
         if (act === 'up' && next === 1) toast('Merci, ton avis renforce ce signalement.');
       } else if (act === 'flag') {
-        if (!confirm('Signaler ce contenu comme abusif (hors sujet, insultes, données personnelles…) ?')) return;
+        if (!await ask({ title: 'Signaler ce contenu ?', text: 'Hors sujet, insultes, données personnelles… Un administrateur l’examinera.', tone: 'warn', ok: 'Signaler' })) return;
         replace(await api.flag(r.id)); myFlags.add(r.id); toast('Merci, le contenu sera examiné.');
         if (r.hidden || (reports.find(x => x.id === r.id) || {}).hidden) selectedId = null;
       } else if (act === 'delete') {
-        if (!confirm('Supprimer définitivement ce signalement ?')) return;
+        if (!await ask({ title: 'Supprimer ce signalement ?', text: 'Il disparaîtra définitivement de la carte, avec ses photos. Cette action est irréversible.', tone: 'danger', ok: 'Supprimer' })) return;
         await api.deleteReport(r.id); reports = reports.filter(x => x.id !== r.id); selectedId = null; setHash(null); toast('Signalement supprimé.');
       } else if (act === 'resolve' || act === 'reopen') {
         replace(await api.updateReport(r.id, { status: act === 'resolve' ? 'resolved' : 'open' }));
@@ -551,10 +551,28 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000); toast('Fichier téléchargé.');
   }));
   $('#btnDeleteMe').addEventListener('click', () => guarded(async () => {
-    if (!confirm(user.anonymous ? 'Effacer toutes les données liées à ce navigateur (session, votes) ? C’est définitif.' : 'Supprimer ton compte et toutes tes données personnelles ? C’est définitif.')) return;
-    const withReports = confirm('Supprimer aussi tes signalements publiés ?\n\nOK = les supprimer\nAnnuler = les garder, sans aucun lien avec toi (anonymes)');
+    const r = await ask({ title: user.anonymous ? 'Effacer les données de ce navigateur ?' : 'Supprimer ton compte ?', text: (user.anonymous ? 'Ta session et tes votes seront effacés.' : 'Ton compte et toutes tes données personnelles seront effacés.') + ' Que faire de tes signalements publiés ?', tone: 'danger', ok: 'Tout supprimer, signalements compris', extra: 'Garder mes signalements (anonymes)', cancel: 'Annuler' });
+    if (!r) return; const withReports = r === true;
     await api.deleteAccount(withReports); $('#dlgAccount').close(); filter.mine = false; renderChips(); await loadAll(); toast('Tes données ont été effacées.');
   }));
+
+
+  /* ========= Boîte de confirmation (remplace confirm() du navigateur) ========= */
+  const ASK_ICON = { danger: '🗑', warn: '⚠', info: 'ℹ' };
+  function ask({ title, text, tone = 'info', ok = 'Confirmer', cancel = 'Annuler', extra = null }) {
+    return new Promise(resolve => {
+      const d = $('#dlgConfirm'); let done = false;
+      $('#cfIcon').textContent = ASK_ICON[tone] || ASK_ICON.info; $('#cfIcon').dataset.tone = tone;
+      $('#cfTitle').textContent = title; $('#cfText').textContent = text || '';
+      const okb = $('#cfOk'), exb = $('#cfExtra'), cab = $('#cfCancel');
+      okb.textContent = ok; okb.className = 'btn ' + (tone === 'danger' ? 'danger-solid' : 'primary');
+      cab.textContent = cancel; exb.hidden = !extra; if (extra) exb.textContent = extra;
+      const end = v => { if (done) return; done = true; d.removeEventListener('close', onClose); d.close(); resolve(v); };
+      const onClose = () => end(false);
+      okb.onclick = () => end(true); cab.onclick = () => end(false); exb.onclick = () => end('extra');
+      d.addEventListener('close', onClose); d.showModal(); cab.focus();
+    });
+  }
 
   /* ========= Administration ========= */
   const repRow = r => `<div class="admin-item"><div><b>${esc(r.title)}</b><span class="meta2">${esc(cats[r.category].label)} · ${esc(r.place)} · ${r.up} 👍 ${r.down} 👎${r.flags ? ` · <b class="flagtag">⚠ ${r.flags} alerte${r.flags > 1 ? 's' : ''} d’abus</b>` : ''}${r.hidden ? ' · masqué' : ''}${r.status === 'resolved' ? ` · réparé (suppression auto dans ${purgeIn(r)} h)` : ''}</span></div>
@@ -641,12 +659,14 @@
     if (!a && !du) return;
     guarded(async () => {
       if (du) {
-        if (!isUuid(du.dataset.deluser) || !confirm('Supprimer ce compte ?')) return;
-        await api.adminDeleteUser(du.dataset.deluser, confirm('Supprimer aussi ses signalements ?\n\nOK = oui, Annuler = les garder (anonymes)'));
+        if (!isUuid(du.dataset.deluser)) return;
+        const r = await ask({ title: 'Supprimer ce compte ?', text: 'Le compte et ses données personnelles seront effacés. Que faire de ses signalements ?', tone: 'danger', ok: 'Tout supprimer, signalements compris', extra: 'Garder ses signalements (anonymes)' });
+        if (!r) return;
+        await api.adminDeleteUser(du.dataset.deluser, r === true);
         await loadAll();
       } else {
         const id = a.dataset.id, act = a.dataset.adm; if (!isUuid(id)) return;
-        if (act === 'delete') { if (!confirm('Supprimer définitivement ?')) return; await api.deleteReport(id); }
+        if (act === 'delete') { if (!await ask({ title: 'Supprimer ce signalement ?', text: 'Il sera supprimé définitivement, avec ses photos. Pour seulement le cacher, utilise « Masquer ».', tone: 'danger', ok: 'Supprimer' })) return; await api.deleteReport(id); }
         else replace(await api.updateReport(id, act === 'hide' ? { hidden: true } : act === 'unhide' ? { hidden: false } : { status: act === 'resolve' ? 'resolved' : 'open' }));
         await loadAll();
       }

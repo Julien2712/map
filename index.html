@@ -288,6 +288,20 @@
 <!-- Vérification anti-robot (Cloudflare Turnstile, seulement si activée dans config.js) -->
 <div id="captcha" class="captcha"></div>
 
+<!-- Confirmation -->
+<dialog id="dlgConfirm" class="dlg-confirm" aria-labelledby="cfTitle" aria-describedby="cfText">
+  <div class="cf">
+    <div class="cf-icon" id="cfIcon" aria-hidden="true"></div>
+    <h2 id="cfTitle"></h2>
+    <p id="cfText"></p>
+    <div class="cf-btns">
+      <button class="btn primary" type="button" id="cfOk"></button>
+      <button class="btn" type="button" id="cfExtra" hidden></button>
+      <button class="btn ghost" type="button" id="cfCancel"></button>
+    </div>
+  </div>
+</dialog>
+
 <!-- Administration -->
 <dialog id="dlgAdmin" aria-labelledby="adminTitle">
   <div class="dlg">
