@@ -578,10 +578,20 @@
   }
 
   /* ========= Administration ========= */
-  const repRow = r => `<div class="admin-item"><div><b>${esc(r.title)}</b><span class="meta2">${esc(cats[r.category].label)} · ${esc(r.place)} · ${r.up} 👍 ${r.down} 👎${r.flags ? ` · <b class="flagtag">⚠ ${r.flags} alerte${r.flags > 1 ? 's' : ''} d’abus</b>` : ''}${r.hidden ? ' · masqué' : ''}${r.status === 'resolved' ? ` · réparé (suppression auto dans ${purgeIn(r)} h)` : ''}</span></div>
-    <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
+  const repRow = r => {
+    const c = cats[r.category];
+    const thumbs = r.photos.map(ph => ph.url ? `<span class="athumb${ph.approved ? '' : ' pend'}" title="${ph.approved ? 'Photo validée' : 'Photo en attente de validation'}"><img class="photo" src="${esc(ph.url)}" alt="Photo de « ${esc(r.title)} »" referrerpolicy="no-referrer" loading="lazy">${ph.approved ? '' : '<i>en attente</i>'}</span>` : '').join('');
+    const state = [r.hidden ? '<span class="state-tag">Masqué</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''} d’abus</span>` : ''].join('');
+    return `<div class="admin-item cat-${esc(r.category)}"><div class="ai-top"><div class="ai-main">
+        <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag(r)}${state}</div>
+        <b class="ai-title">${esc(r.title)}</b>
+        <span class="meta2">📍 ${esc(r.place)} · ${esc(ago(r.createdAt))} · ${Number(r.up)} 👍 ${Number(r.down)} 👎${r.status === 'resolved' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}</span>
+        ${r.description ? `<p class="ai-desc">${esc(r.description)}</p>` : '<p class="ai-desc none">Pas de description.</p>'}
+      </div>${thumbs ? `<div class="ai-thumbs">${thumbs}</div>` : ''}</div>
+      <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
       : `<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}
       <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div></div>`;
+  };
 
   /* Statistiques : calculées dans le navigateur de l'admin à partir des signalements qu'il peut voir. */
   function renderStats() {
