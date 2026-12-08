@@ -176,12 +176,17 @@
       </div>
       ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}
       <div class="card-actions">
-        <a class="btn small primary" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/directions?to=${r.lat.toFixed(5)}%2C${r.lng.toFixed(5)}">Itinéraire</a>
-        <button class="btn small" type="button" data-act="share">Partager</button>
-        ${mine || isAdmin() ? '<button class="btn small" type="button" data-act="edit">Modifier</button>' : ''}
-        ${isAdmin() ? `<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : 'Marquer réparé'}</button><button class="btn small" type="button" data-act="hide">Masquer</button>` : ''}
-        ${mine || isAdmin() ? '<button class="btn small danger" type="button" data-act="delete">Supprimer</button>' : ''}
-        ${!mine ? `<button class="btn small ghost" type="button" data-act="flag"${myFlags.has(r.id) ? ' disabled' : ''}>${myFlags.has(r.id) ? 'Abus signalé' : 'Signaler un abus'}</button>` : ''}
+        <div class="act-group">
+          <a class="btn small primary" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/directions?to=${r.lat.toFixed(5)}%2C${r.lng.toFixed(5)}">Itinéraire</a>
+          <button class="btn small" type="button" data-act="share">Partager</button>
+        </div>
+        ${mine || isAdmin() ? `<div class="act-label">${isAdmin() ? 'Administration' : 'Mon signalement'}</div>
+        <div class="act-group">
+          <button class="btn small" type="button" data-act="edit">Modifier</button>
+          ${isAdmin() ? `<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : 'Marquer réparé'}</button><button class="btn small" type="button" data-act="hide">Masquer</button>` : ''}
+          <button class="btn small danger" type="button" data-act="delete">Supprimer</button>
+        </div>` : ''}
+        ${!mine ? `<button class="act-flag" type="button" data-act="flag"${myFlags.has(r.id) ? ' disabled' : ''}>${myFlags.has(r.id) ? '⚑ Abus signalé' : '⚑ Signaler un abus'}</button>` : ''}
       </div></div>`;
   }
 
