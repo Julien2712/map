@@ -20,7 +20,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=26">
+<link rel="stylesheet" href="assets/css/style.css?v=29">
 </head>
 <body>
 
@@ -43,16 +43,20 @@
     <div class="sheet-top" id="sheetTop">
     <div class="grabber" aria-hidden="true"><span></span></div>
     <div class="head-row">
-      <div><h2>Signalements</h2><p class="sub" id="count"></p></div>
+      <div><h2>Signalements</h2><p class="sub"><span id="count"></span><button class="linkbtn" id="btnReset" type="button" hidden>Effacer les filtres</button></p></div>
       <div class="head-btns">
         <button class="btn small" id="btnLocate" type="button">Autour de moi</button>
       </div>
     </div>
     </div>
     <div class="strip three" id="strip" role="group" aria-label="Filtrer par gravité"></div>
-    <input class="search" id="search" type="search" placeholder="Rechercher une rue, un problème…" aria-label="Rechercher" maxlength="60" autocomplete="off">
-    <label class="sortrow" for="sort"><span>Trier par</span>
-      <select id="sort" aria-label="Ordre d'affichage"></select></label>
+    <div class="search-wrap"><svg class="ico s-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2L17 17"/></svg>
+      <input class="search" id="search" type="search" placeholder="Rechercher une rue, un problème…" aria-label="Rechercher" maxlength="60" autocomplete="off"></div>
+    <div class="filter-row">
+      <label class="sortrow" for="sort"><span>Trier</span><select id="sort" aria-label="Ordre d'affichage"></select></label>
+      <span id="mineSlot"></span>
+    </div>
+    <div class="flabel">Type de problème</div>
     <div class="chips" id="chips" role="group" aria-label="Filtrer par type de problème"></div>
   </div>
   <div class="panel-body" id="list"></div>

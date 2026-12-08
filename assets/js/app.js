@@ -48,9 +48,9 @@
   const net = r => r.up - r.down;
   const newest = (a, b) => b.createdAt.localeCompare(a.createdAt);
   const SORT_LABELS = {
-    prio: 'Priorité (gravité puis avis)', recent: 'Plus récents', oldest: 'Plus anciens',
-    confirmed: 'Plus confirmés (indice de confiance)', unconfirmed: 'Moins confirmés (à vérifier)', votes: 'Plus d’avis (les plus discutés)',
-    sev: 'Plus dangereux d’abord', sevlow: 'Moins graves d’abord', photo: 'Avec photo d’abord', place: 'Lieu (A → Z)'
+    prio: 'Priorité', recent: 'Plus récents', oldest: 'Plus anciens',
+    confirmed: 'Plus confirmés', unconfirmed: 'Moins confirmés', votes: 'Plus d’avis',
+    sev: 'Plus dangereux', sevlow: 'Moins graves', photo: 'Avec photo', place: 'Lieu (A → Z)'
   };
   const SORTS = {
     prio: byPriority,
@@ -82,8 +82,9 @@
   function renderChips() {
     $('#chips').innerHTML = Object.entries(cats).map(([k, c]) =>
       `<button type="button" class="chip cat-${k}" data-cat="${k}" aria-pressed="${filter.cats.has(k)}"><i></i>${esc(c.label)}</button>`).join('')
-      + '<span class="sep" aria-hidden="true"></span>'
-      + `<button type="button" class="chip tog" data-tog="mine" aria-pressed="${filter.mine}">Mes signalements</button>`;
+;
+    $('#mineSlot').innerHTML = `<button type="button" class="chip tog" data-tog="mine" aria-pressed="${filter.mine}">Mes signalements</button>`;
+    $('#btnReset').hidden = !(filter.cats.size || filter.sev || filter.mine || filter.q);
     $('#fCat').innerHTML = Object.entries(cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
     $('#fSev').innerHTML = '<option value="" disabled selected>Choisir…</option>'
       + Object.entries(severities).map(([k, s]) => `<option value="${k}">${esc(s.label)} · ${esc(s.hint)}</option>`).join('');
@@ -228,20 +229,23 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastLoad > 3600e3 && !busy) loadAll().catch(() => {}); });
 
   /* ========= Filtres, liste, fiche ========= */
-  $('#chips').addEventListener('click', ev => {
+  const onFilterClick = ev => {
     const c = ev.target.closest('[data-cat]'), t = ev.target.closest('[data-tog]');
     if (c) filter.cats.has(c.dataset.cat) ? filter.cats.delete(c.dataset.cat) : filter.cats.add(c.dataset.cat);
     else if (t) filter[t.dataset.tog] = !filter[t.dataset.tog];
     else return;
     renderChips(); render();
-  });
+  };
+  $('#chips').addEventListener('click', onFilterClick);
+  $('#mineSlot').addEventListener('click', onFilterClick);
+  $('#btnReset').addEventListener('click', () => { filter.cats.clear(); filter.sev = null; filter.mine = false; filter.q = ''; $('#search').value = ''; renderChips(); render(); });
   $('#strip').addEventListener('click', ev => {
     const b = ev.target.closest('[data-sev]'); if (!b) return;
-    const s = Number(b.dataset.sev); filter.sev = filter.sev === s ? null : s; render();
+    const s = Number(b.dataset.sev); filter.sev = filter.sev === s ? null : s; renderChips(); render();
   });
   $('#sort').innerHTML = sortOptions('prio');
   $('#sort').addEventListener('change', ev => { filter.sort = SORTS[ev.target.value] ? ev.target.value : 'prio'; render(); });
-  $('#search').addEventListener('input', ev => { filter.q = ev.target.value.trim().slice(0, 60); render(); });
+  $('#search').addEventListener('input', ev => { filter.q = ev.target.value.trim().slice(0, 60); renderChips(); render(); });
   $('#list').addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) select(b.dataset.id); });
 
   $('#card').addEventListener('click', ev => {
