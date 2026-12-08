@@ -22,13 +22,14 @@ Pith.model = (() => {
   }
 
   /* Valide le formulaire. Renvoie { error } ou { data }. */
+  const own = (o, k) => (typeof k === 'string' || typeof k === 'number') && Object.prototype.hasOwnProperty.call(o, k);   // pas de « constructor », « __proto__ »…
   function validate(input) {
     const t = text(input.title, 'title');            if (!t.ok) return { error: t.error };
     const p = text(input.place, 'place');            if (!p.ok) return { error: p.error };
     const d = text(input.description, 'description', true); if (!d.ok) return { error: d.error };
-    if (!cats[input.category]) return { error: 'Choisis un type de problème.' };
+    if (!own(cats, input.category)) return { error: 'Choisis un type de problème.' };
     const sev = Number(input.severity);
-    if (!severities[sev]) return { error: 'Indique la gravité.' };
+    if (!own(severities, sev)) return { error: 'Indique la gravité.' };
     const lat = Number(input.lat), lng = Number(input.lng);
     if (!isFinite(lat) || !isFinite(lng) || input.lat === '' || input.lat == null) return { error: 'Place le problème sur la carte (ou utilise « Ma position »).' };
     if (!config.BOUNDS.contains([lat, lng])) return { error: 'Cet endroit est en dehors de Pithiviers.' };
@@ -71,7 +72,7 @@ Pith.model = (() => {
       resolvedAt: r.resolved_at || r.resolvedAt ? str(r.resolved_at ?? r.resolvedAt, 40) : '',
       createdAt: str(r.created_at ?? r.createdAt, 40), updatedAt: str(r.updated_at ?? r.updatedAt, 40)
     };
-    if (!utils.isUuid(o.id) || !o.title || !cats[o.category] || !severities[o.severity]) return null;
+    if (!utils.isUuid(o.id) || !o.title || !own(cats, o.category) || !own(severities, o.severity)) return null;
     if (!isFinite(o.lat) || !isFinite(o.lng) || !config.BOUNDS.contains([o.lat, o.lng])) return null;
     if (isNaN(new Date(o.createdAt).getTime())) o.createdAt = new Date().toISOString();
     return o;
