@@ -6,7 +6,7 @@
   const { $, esc, toast, isUuid, ago } = utils;
 
   let reports = [], myIds = new Set(), myVotes = new Map(), myFlags = new Set(), user = { id: '', anonymous: true, email: null, role: null };
-  let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, openedAt = 0, editingId = null, pending = null, busy = false;
+  let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, pickedAddress = null, geoKey = '', autoPlace = '', openedAt = 0, editingId = null, pending = null, busy = false;
   const MAX_PHOTOS = 4;
   let newPhotos = [], keptPhotos = [], photoBusy = false;          // photos à envoyer / déjà en ligne (modification)
   const filter = { cats: new Set(), sev: null, mine: false, q: '', sort: 'prio' };
@@ -161,7 +161,7 @@
       <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag(r)}</div>
       <h2>${esc(r.title)}</h2>
       <div class="meta">
-        <span>${ico.pin}<span>${esc(r.place)}</span></span>
+        <span>${ico.pin}<span>${esc(r.place)}${r.address ? `<small class="addr">${esc(r.address)}</small>` : ''}</span></span>
         <span>${ico.cal}<span>Signalé ${esc(ago(r.createdAt))}</span></span>
       </div>
       ${state}
@@ -341,8 +341,19 @@
     if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
     if (pickedLatLng) {
       pickMarker = L.circleMarker(pickedLatLng, { radius: 9, color: '#fff', weight: 3, fillColor: '#c0623a', fillOpacity: 1, className: 'picked', interactive: false }).addTo(map);
-      $('#pickInfo').textContent = 'Position choisie ✓';
-    } else $('#pickInfo').textContent = 'Aucune position choisie';
+      $('#pickInfo').textContent = pickedAddress ? 'Position choisie ✓ · ' + pickedAddress : 'Position choisie ✓';
+      const key = pickedLatLng.lat.toFixed(6) + ',' + pickedLatLng.lng.toFixed(6);
+      if (key !== geoKey) { geoKey = key; pickedAddress = null; resolveAddress(pickedLatLng, key); }
+    } else { $('#pickInfo').textContent = 'Aucune position choisie'; pickedAddress = null; geoKey = ''; }
+  }
+  /* Retrouve « 5 Rue Jean Jaurès, 45300 Pithiviers » à partir du point (API Adresse, service public). Un échec ne bloque rien. */
+  async function resolveAddress(ll, key) {
+    const a = await utils.reverseAddress(ll.lat, ll.lng);
+    if (key !== geoKey || !a) return;
+    pickedAddress = a;
+    $('#pickInfo').textContent = 'Position choisie ✓ · ' + a;
+    const pl = $('#fPlace'), street = a.split(',')[0];
+    if (!pl.value.trim() || pl.value === autoPlace) { pl.value = street.slice(0, 80); autoPlace = pl.value; }
   }
   function startPick() { picking = true; document.body.classList.add('picking'); $('#dlgForm').close(); }
   function endPick() { picking = false; document.body.classList.remove('picking'); showPicked(); $('#dlgForm').showModal(); }
@@ -362,7 +373,9 @@
     if (r) {
       $('#fTitle').value = r.title; $('#fCat').value = r.category; $('#fSev').value = String(r.severity);
       $('#fPlace').value = r.place; $('#fDesc').value = r.description; pickedLatLng = L.latLng(r.lat, r.lng);
-    } else pickedLatLng = null;
+      pickedAddress = r.address || null; geoKey = pickedLatLng.lat.toFixed(6) + ',' + pickedLatLng.lng.toFixed(6);
+    } else { pickedLatLng = null; pickedAddress = null; geoKey = ''; }
+    autoPlace = '';
     clearPhoto(); keptPhotos = r ? r.photos.map(p => ({ ...p })) : []; drawPhotos();
     showPicked(); openedAt = Date.now(); $('#dlgForm').showModal(); $('#fTitle').focus();
   }
@@ -416,7 +429,7 @@
     if (!editingId && Date.now() - openedAt < 3000) { err.textContent = 'Un instant… réessaie dans quelques secondes.'; return; }
     const v = model.validate({
       title: fd.get('title'), category: fd.get('category'), severity: fd.get('severity'), place: fd.get('place'),
-      description: fd.get('description'), lat: pickedLatLng && pickedLatLng.lat, lng: pickedLatLng && pickedLatLng.lng
+      description: fd.get('description'), address: pickedAddress, lat: pickedLatLng && pickedLatLng.lat, lng: pickedLatLng && pickedLatLng.lng
     });
     if (v.error) { err.textContent = v.error; return; }
     guarded(async () => {
@@ -605,6 +618,20 @@
 
   /* ========= Administration ========= */
   let admSort = 'recent';
+  $('#btnAddr').addEventListener('click', () => guarded(async () => {
+    const todo = reports.filter(r => !r.address); let ok = 0;
+    if (!todo.length) return toast('Tous les signalements ont déjà une adresse.');
+    const btn = $('#btnAddr'); btn.disabled = true;
+    try {
+      for (const [i, r] of todo.entries()) {
+        btn.textContent = `Adresses… ${i + 1} / ${todo.length}`;
+        const a = await utils.reverseAddress(r.lat, r.lng);
+        if (a) { replace(await api.updateReport(r.id, { address: a })); ok++; }
+        await new Promise(res => setTimeout(res, 250));            // l'API publique limite le rythme
+      }
+    } finally { btn.disabled = false; btn.textContent = 'Récupérer les adresses manquantes'; }
+    render(); await renderAdmin(); toast(`${ok} adresse${ok > 1 ? 's' : ''} ajoutée${ok > 1 ? 's' : ''} sur ${todo.length}.`);
+  }));
   $('#admSort').innerHTML = sortOptions('recent');
   $('#admSort').addEventListener('change', ev => { admSort = SORTS[ev.target.value] ? ev.target.value : 'recent'; renderAdmin(); });
   const repRow = r => {
@@ -614,7 +641,7 @@
     return `<div class="admin-item cat-${esc(r.category)}"><div class="ai-top"><div class="ai-main">
         <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag(r)}${state}</div>
         <b class="ai-title">${esc(r.title)}</b>
-        <span class="meta2">📍 ${esc(r.place)} · ${esc(ago(r.createdAt))} · ${Number(r.up)} 👍 ${Number(r.down)} 👎${r.status === 'resolved' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}</span>
+        <span class="meta2">📍 ${esc(r.place)}${r.address && r.address.toLowerCase() !== r.place.toLowerCase() ? ' — ' + esc(r.address) : ''} · ${esc(ago(r.createdAt))} · ${Number(r.up)} 👍 ${Number(r.down)} 👎${r.status === 'resolved' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}</span>
         ${r.description ? `<p class="ai-desc">${esc(r.description)}</p>` : '<p class="ai-desc none">Pas de description.</p>'}
       </div>${thumbs ? `<div class="ai-thumbs${r.photos.length > 1 ? ' multi' : ''}">${thumbs}${r.photos.length > 1 ? `<b class="acount" aria-hidden="true">${r.photos.length} photos</b>` : ''}</div>` : ''}</div>
       <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
@@ -648,14 +675,14 @@
     const g = n => (severities[n] || {}).label || '';
     $('#printSheet').innerHTML = `<h1>Pithiviers · Signalements ouverts</h1><p>Liste du ${esc(new Date().toLocaleDateString('fr-FR'))} — ${open.length} signalement${open.length > 1 ? 's' : ''}</p>
       <table><thead><tr><th>Gravité</th><th>Type</th><th>Problème</th><th>Lieu</th><th>Avis</th><th>Signalé</th></tr></thead><tbody>${open.map(r =>
-      `<tr><td>${esc(g(r.severity))}</td><td>${esc(cats[r.category].label)}</td><td><b>${esc(r.title)}</b>${r.description ? '<br>' + esc(r.description) : ''}</td><td>${esc(r.place)}<br><small>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</small></td><td>+${r.up} / −${r.down}</td><td>${esc(ago(r.createdAt))}</td></tr>`).join('')}</tbody></table>`;
+      `<tr><td>${esc(g(r.severity))}</td><td>${esc(cats[r.category].label)}</td><td><b>${esc(r.title)}</b>${r.description ? '<br>' + esc(r.description) : ''}</td><td>${esc(r.place)}${r.address ? '<br>' + esc(r.address) : ''}<br><small>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</small></td><td>+${r.up} / −${r.down}</td><td>${esc(ago(r.createdAt))}</td></tr>`).join('')}</tbody></table>`;
     document.body.classList.add('printing'); $('#dlgAdmin').close();
     setTimeout(() => { window.print(); }, 50);
   });
   addEventListener('afterprint', () => { document.body.classList.remove('printing'); $('#printSheet').innerHTML = ''; });
   $('#btnCsv').addEventListener('click', () => {
-    const head = ['id', 'titre', 'type', 'gravite', 'lieu', 'description', 'latitude', 'longitude', 'avis_confirmes', 'avis_infirmes', 'abus', 'statut', 'masque', 'photo', 'cree_le'];
-    const rows = reports.map(r => [r.id, r.title, cats[r.category].label, severities[r.severity].label, r.place, r.description, r.lat, r.lng, r.up, r.down, r.flags, r.status === 'resolved' ? 'réparé' : 'ouvert', r.hidden ? 'oui' : 'non', r.photos.length ? `${r.photos.filter(p => p.approved).length} validée(s), ${r.photos.filter(p => !p.approved).length} en attente` : 'non', r.createdAt]);
+    const head = ['id', 'titre', 'type', 'gravite', 'lieu', 'adresse', 'description', 'latitude', 'longitude', 'avis_confirmes', 'avis_infirmes', 'abus', 'statut', 'masque', 'photo', 'cree_le'];
+    const rows = reports.map(r => [r.id, r.title, cats[r.category].label, severities[r.severity].label, r.place, r.address, r.description, r.lat, r.lng, r.up, r.down, r.flags, r.status === 'resolved' ? 'réparé' : 'ouvert', r.hidden ? 'oui' : 'non', r.photos.length ? `${r.photos.filter(p => p.approved).length} validée(s), ${r.photos.filter(p => !p.approved).length} en attente` : 'non', r.createdAt]);
     const csv = '\ufeff' + [head, ...rows].map(l => l.map(csvCell).join(';')).join('\r\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a'); a.href = url; a.download = 'signalements-pithiviers.csv'; document.body.appendChild(a); a.click(); a.remove();

@@ -586,3 +586,6 @@ dialog>.dlg{margin:14px 0;padding-top:10px;padding-bottom:10px;max-height:calc(1
 .act-flag{align-self:center;background:none;border:0;padding:6px 10px;border-radius:8px;font:inherit;font-size:12.5px;font-weight:600;color:var(--ink-soft);cursor:pointer}
 .act-flag:hover:not(:disabled){color:var(--danger);background:var(--paper)}
 .act-flag:disabled{opacity:.6;cursor:default}
+
+/* Adresse exacte sous le lieu */
+.meta .addr{display:block;margin-top:2px;font-size:.86em;opacity:.8}

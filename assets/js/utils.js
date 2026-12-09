@@ -8,6 +8,20 @@ Pith.utils = (() => {
   const esc = s => String(s).replace(/[&<>"'`]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16)));
   const isUuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+  /* Adresse d'un point : API Adresse (Etalab). Renvoie « n° rue, CP ville » ou null (échec, hors adresse, trop loin). */
+  async function reverseAddress(lat, lng) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
+    try {
+      const res = await fetch(`https://api-adresse.data.gouv.fr/reverse/?lon=${lng.toFixed(6)}&lat=${lat.toFixed(6)}&limit=1`, { signal: ctl.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (!res.ok) return null;
+      const p = (((await res.json()).features || [])[0] || {}).properties;
+      if (!p || typeof p.name !== 'string' || !(Number(p.distance) <= 80)) return null;
+      const clean = v => String(v == null ? '' : v).replace(/[<>\u0000-\u001F\u007F]/g, '').trim();
+      const out = [clean(p.name), [clean(p.postcode), clean(p.city)].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+      return out && out.length <= 160 ? out : null;
+    } catch { return null; } finally { clearTimeout(t); }
+  }
   const ago = iso => {
     const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
     if (s < 90) return 'à l\u2019instant';
@@ -58,5 +72,5 @@ Pith.utils = (() => {
     clearTimeout(timer); timer = setTimeout(() => t.classList.remove('show'), 3500);
   }
 
-  return { $, iso, addDays, todayISO, esc, uid, isUuid, ago, fmtDate, safeGet, safeSet, safeDel, distance, sha256, compressImage, toast };
+  return { $, iso, addDays, todayISO, esc, uid, isUuid, reverseAddress, ago, fmtDate, safeGet, safeSet, safeDel, distance, sha256, compressImage, toast };
 })();

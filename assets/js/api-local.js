@@ -99,7 +99,7 @@ Pith.backends.local = (() => {
     },
     async updateReport(id, patch) {
       const r = find(id); guard(r && (db.owners[id] === me().id || isAdmin()));
-      for (const k of ['title', 'category', 'severity', 'place', 'description', 'lat', 'lng']) if (k in patch) r[k] = patch[k];
+      for (const k of ['title', 'category', 'severity', 'place', 'address', 'description', 'lat', 'lng']) if (k in patch) r[k] = patch[k];
       if (isAdmin()) {
         if ('status' in patch && patch.status !== r.status) { const before = r.status; r.status = patch.status; r.resolved_by = patch.status === 'resolved' ? 'admin' : null; stamp(r, before); }
         if ('hidden' in patch) { if (r.hidden && !patch.hidden) { delete db.flags[id]; r.flag_count = 0; } r.hidden = !!patch.hidden; }

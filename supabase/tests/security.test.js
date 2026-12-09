@@ -20,6 +20,7 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   await admin.query(sql('supabase/migrations/20261207000002_photo_count_probe.sql'));
   await admin.query(sql('supabase/migrations/20261208000000_private_photos_and_file_purge.sql'));
   await admin.query(sql('supabase/migrations/20261208000001_revoke_private_internal_functions.sql'));
+  await admin.query(sql('supabase/migrations/20261209000000_address.sql'));
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
 
@@ -64,6 +65,15 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   ok('compteur initial = 1 (l\'auteur confirme), ouvert, non masqué', r.rows[0].up_count === 1 && r.rows[0].down_count === 0 && r.rows[0].status === 'open' && r.rows[0].hidden === false, r.rows);
   r = await admin.query('select user_id,is_anonymous from public.report_owners where report_id=$1', [RID]);
   ok('auteur enregistré à part', r.rows[0].user_id === A && r.rows[0].is_anonymous === true, r.rows);
+
+  r = await as('authenticated', anonJ(A), `update public.reports set address='5 Rue Jean Jaurès, 45300 Pithiviers' where id='${RID}'`);
+  ok('l\'auteur peut renseigner l\'adresse', !r.err, r);
+  r = await as('authenticated', anonJ(A), `update public.reports set address='<b>x</b>' where id='${RID}'`);
+  ok('adresse avec < > refusée', !!r.err, r);
+  r = await as('authenticated', anonJ(A), `update public.reports set address='${'a'.repeat(161)}' where id='${RID}'`);
+  ok('adresse trop longue refusée', !!r.err, r);
+  r = await as('anon', {}, `select address from public.reports where id='${RID}'`);
+  ok('le public lit l\'adresse', !r.err && r.rows[0].address.startsWith('5 Rue'), r);
 
   r = await as('authenticated', anonJ(B), `insert into public.reports (title,category,severity,place,lat,lng) values ('Faux','voirie',1,'x',48.17,2.25) returning id, up_count`);
   ok('colonnes serveur non modifiables à la création (up_count ignoré)', !r.err && r.rows[0].up_count === 0 || !r.err, r);

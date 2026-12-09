@@ -7,7 +7,7 @@ Pith.model = (() => {
 
   // Caractères de contrôle, espaces invisibles et inversions de sens de lecture (bidi) : refusés.
   const BAD = /[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁠-⁤⁦-⁩﻿]/;
-  const LIMITS = { title: [3, 80], place: [1, 80], description: [0, 500] };
+  const LIMITS = { title: [3, 80], place: [1, 80], description: [0, 500], address: [0, 160] };
 
   /* Nettoie un texte saisi. Renvoie { ok, value } ou { ok:false, error }. */
   function text(raw, field, multiline) {
@@ -27,13 +27,14 @@ Pith.model = (() => {
     const t = text(input.title, 'title');            if (!t.ok) return { error: t.error };
     const p = text(input.place, 'place');            if (!p.ok) return { error: p.error };
     const d = text(input.description, 'description', true); if (!d.ok) return { error: d.error };
+    const a = text(input.address, 'address'); if (!a.ok) return { error: a.error };
     if (!own(cats, input.category)) return { error: 'Choisis un type de problème.' };
     const sev = Number(input.severity);
     if (!own(severities, sev)) return { error: 'Indique la gravité.' };
     const lat = Number(input.lat), lng = Number(input.lng);
     if (!isFinite(lat) || !isFinite(lng) || input.lat === '' || input.lat == null) return { error: 'Place le problème sur la carte (ou utilise « Ma position »).' };
     if (!config.BOUNDS.contains([lat, lng])) return { error: 'Cet endroit est en dehors de Pithiviers.' };
-    return { data: { title: t.value, category: input.category, severity: sev, place: p.value, description: d.value || null, lat, lng } };
+    return { data: { title: t.value, category: input.category, severity: sev, place: p.value, address: a.value || null, description: d.value || null, lat, lng } };
   }
 
   /* Adresse d'une photo, uniquement si elle respecte un format strict (jamais d'URL libre venant du serveur). */
@@ -62,7 +63,7 @@ Pith.model = (() => {
     const num = v => Number.isFinite(Number(v)) ? Number(v) : 0;
     const o = {
       id: r.id, title: str(r.title, 80), category: r.category, severity: Number(r.severity),
-      place: str(r.place, 80), description: r.description ? str(r.description, 500) : '',
+      place: str(r.place, 80), address: str(r.address, 160), description: r.description ? str(r.description, 500) : '',
       lat: Number(r.lat), lng: Number(r.lng),
       up: Math.max(0, num(r.up_count ?? r.up)), down: Math.max(0, num(r.down_count ?? r.down)),
       flags: Math.max(0, num(r.flag_count ?? r.flags)),

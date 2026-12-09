@@ -5,7 +5,7 @@
 Pith.backends = Pith.backends || {};
 Pith.backends.supabase = (() => {
   const { config, model, utils } = Pith;
-  const COLS = 'id,title,category,severity,place,description,lat,lng,up_count,down_count,flag_count,status,resolved_by,resolved_at,hidden,created_at,updated_at';
+  const COLS = 'id,title,category,severity,place,address,description,lat,lng,up_count,down_count,flag_count,status,resolved_by,resolved_at,hidden,created_at,updated_at';
   const listeners = [];
   let sb, pendingSignup = null, cur = { id: null, anonymous: true, email: null, role: null, name: null };
 
@@ -119,11 +119,11 @@ Pith.backends.supabase = (() => {
     },
     async createReport(d) {
       await ensureSession();
-      const r = await sb.from('reports').insert({ title: d.title, category: d.category, severity: d.severity, place: d.place, description: d.description, lat: d.lat, lng: d.lng }).select(COLS).single();
+      const r = await sb.from('reports').insert({ title: d.title, category: d.category, severity: d.severity, place: d.place, address: d.address ?? null, description: d.description, lat: d.lat, lng: d.lng }).select(COLS).single();
       return model.fromRow(check(r, 'Impossible d’enregistrer le signalement.'));
     },
     async updateReport(id, patch) {
-      const allowed = ['title', 'category', 'severity', 'place', 'description', 'lat', 'lng', 'status', 'hidden'];
+      const allowed = ['title', 'category', 'severity', 'place', 'address', 'description', 'lat', 'lng', 'status', 'hidden'];
       const p = {}; for (const k of allowed) if (k in patch) p[k] = patch[k];
       const r = check(await sb.from('reports').update(p).eq('id', id).select(COLS), 'Impossible de modifier.');
       if (!r.length) throw new Error('Action non autorisée.');
