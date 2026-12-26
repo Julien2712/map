@@ -6,16 +6,23 @@ Pith.utils = (() => {
   const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
   const todayISO = () => iso(new Date());
   const esc = s => String(s).replace(/[&<>"'`]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
-  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16)));
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (crypto.getRandomValues(new Uint8Array(1))[0] & 15).toString(16)));
   const isUuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
-  /* Adresse d'un point : API Adresse (Etalab). Renvoie « n° rue, CP ville » ou null (échec, hors adresse, trop loin). */
+  /* Adresse d'un point : géocodage public de l'IGN (Géoplateforme), avec l'ancienne API Adresse en secours (son arrêt est annoncé).
+     Renvoie « n° rue, CP ville » ou null (échec, hors adresse, trop loin), en 4 s maximum au total. */
+  const GEO = ['https://data.geopf.fr/geocodage/reverse', 'https://api-adresse.data.gouv.fr/reverse/'];
   async function reverseAddress(lat, lng) {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
     try {
-      const res = await fetch(`https://api-adresse.data.gouv.fr/reverse/?lon=${lng.toFixed(6)}&lat=${lat.toFixed(6)}&limit=1`, { signal: ctl.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
-      if (!res.ok) return null;
-      const p = (((await res.json()).features || [])[0] || {}).properties;
+      let data = null;
+      for (const base of GEO) {
+        try {
+          const res = await fetch(`${base}?lon=${lng.toFixed(6)}&lat=${lat.toFixed(6)}&limit=1`, { signal: ctl.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+          if (res.ok) { data = await res.json(); break; }
+        } catch { if (ctl.signal.aborted) return null; }           // service injoignable : on essaie le suivant
+      }
+      const p = (((data && data.features) || [])[0] || {}).properties;
       if (!p || typeof p.name !== 'string' || !(Number(p.distance) <= 80)) return null;
       const clean = v => String(v == null ? '' : v).replace(/[<>\u0000-\u001F\u007F]/g, '').trim();
       const out = [clean(p.name), [clean(p.postcode), clean(p.city)].filter(Boolean).join(' ')].filter(Boolean).join(', ');

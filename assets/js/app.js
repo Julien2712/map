@@ -85,10 +85,11 @@
 ;
     $('#mineSlot').innerHTML = `<button type="button" class="chip tog" data-tog="mine" aria-pressed="${filter.mine}">Mes signalements</button>`;
     $('#btnReset').hidden = !(filter.cats.size || filter.sev || filter.mine || filter.q);
-    $('#fCat').innerHTML = Object.entries(cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
-    $('#fSev').innerHTML = '<option value="" disabled selected>Choisir…</option>'
-      + Object.entries(severities).map(([k, s]) => `<option value="${k}">${esc(s.label)} · ${esc(s.hint)}</option>`).join('');
   }
+  /* Listes du formulaire : fixes, remplies une seule fois. */
+  $('#fCat').innerHTML = Object.entries(cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
+  $('#fSev').innerHTML = '<option value="" disabled selected>Choisir…</option>'
+    + Object.entries(severities).map(([k, s]) => `<option value="${k}">${esc(s.label)} · ${esc(s.hint)}</option>`).join('');
 
   function renderStrip() {
     const base = visible(true);
@@ -220,10 +221,19 @@
     if (fresh.length || first) utils.safeSet(localStorage, SEEN, JSON.stringify(fixed.map(r => r.id).slice(0, 200)));
   }
 
-  async function loadAll() {
-    user = api.user();
+  /* Si plusieurs chargements se chevauchent, seul le dernier lancé compte (un ancien résultat n'écrase jamais un plus récent). */
+  let loading = null, starting = true, lastWho = {}, lastStart = 0;
+  function loadAll() {
+    lastWho = api.user(); lastStart = Date.now();
+    const p = fetchAll(() => loading === p, () => loading); loading = p;
+    p.catch(() => { if (loading === p) lastStart = 0; });
+    return p;
+  }
+  async function fetchAll(isLast, last) {
+    const who = api.user();
     const [rs, ids, vs, fs] = await Promise.all([api.listReports(), api.myReportIds(), api.myVotes(), api.myFlags()]);
-    reports = rs; myIds = ids; myVotes = vs; myFlags = fs;
+    if (!isLast()) return last();
+    user = who; reports = rs; myIds = ids; myVotes = vs; myFlags = fs;
     $('#btnAdminOpen').hidden = !isAdmin();
     if (selectedId && !reports.some(r => r.id === selectedId)) selectedId = null;
     render();
@@ -271,7 +281,9 @@
         if (act === 'up' && next === 1) toast('Merci, ton avis renforce ce signalement.');
       } else if (act === 'flag') {
         if (!await ask({ title: 'Signaler ce contenu ?', text: 'Hors sujet, insultes, données personnelles… Un administrateur l’examinera.', tone: 'warn', ok: 'Signaler' })) return;
-        replace(await api.flag(r.id)); myFlags.add(r.id); toast('Merci, le contenu sera examiné.');
+        const after = await api.flag(r.id); myFlags.add(r.id);
+        if (after) replace(after); else reports = reports.filter(x => x.id !== r.id);     // masqué automatiquement : il quitte la carte tout de suite
+        toast('Merci, le contenu sera examiné.');
         if (r.hidden || (reports.find(x => x.id === r.id) || {}).hidden) selectedId = null;
       } else if (act === 'delete') {
         if (!await ask({ title: 'Supprimer ce signalement ?', text: 'Il disparaîtra définitivement de la carte, avec ses photos. Cette action est irréversible.', tone: 'danger', ok: 'Supprimer' })) return;
@@ -341,12 +353,13 @@
     if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
     if (pickedLatLng) {
       pickMarker = L.circleMarker(pickedLatLng, { radius: 9, color: '#fff', weight: 3, fillColor: '#c0623a', fillOpacity: 1, className: 'picked', interactive: false }).addTo(map);
-      $('#pickInfo').textContent = pickedAddress ? 'Position choisie ✓ · ' + pickedAddress : 'Position choisie ✓';
       const key = pickedLatLng.lat.toFixed(6) + ',' + pickedLatLng.lng.toFixed(6);
-      if (key !== geoKey) { geoKey = key; pickedAddress = null; resolveAddress(pickedLatLng, key); }
+      if (key !== geoKey) { geoKey = key; pickedAddress = null; addrJob = resolveAddress(pickedLatLng, key); }
+      $('#pickInfo').textContent = pickedAddress ? 'Position choisie ✓ · ' + pickedAddress : 'Position choisie ✓';
     } else { $('#pickInfo').textContent = 'Aucune position choisie'; pickedAddress = null; geoKey = ''; }
   }
   /* Retrouve « 5 Rue Jean Jaurès, 45300 Pithiviers » à partir du point (API Adresse, service public). Un échec ne bloque rien. */
+  let addrJob = null;                                                    // recherche d'adresse en cours (4 s maximum)
   async function resolveAddress(ll, key) {
     const a = await utils.reverseAddress(ll.lat, ll.lng);
     if (key !== geoKey || !a) return;
@@ -429,12 +442,13 @@
     if (!editingId && Date.now() - openedAt < 3000) { err.textContent = 'Un instant… réessaie dans quelques secondes.'; return; }
     const v = model.validate({
       title: fd.get('title'), category: fd.get('category'), severity: fd.get('severity'), place: fd.get('place'),
-      description: fd.get('description'), address: pickedAddress, lat: pickedLatLng && pickedLatLng.lat, lng: pickedLatLng && pickedLatLng.lng
+      description: fd.get('description'), lat: pickedLatLng && pickedLatLng.lat, lng: pickedLatLng && pickedLatLng.lng
     });
     if (v.error) { err.textContent = v.error; return; }
     guarded(async () => {
+      const [dups] = await Promise.all([editingId ? [] : api.nearby(v.data.lat, v.data.lng, config.DUP_RADIUS_M), addrJob]);   // on laisse l'adresse finir d'arriver
+      const ad = model.text(pickedAddress, 'address'); v.data.address = ad.ok ? ad.value || null : null;
       if (!editingId) {                                                            // doublon ? on prévient d'abord
-        const dups = await api.nearby(v.data.lat, v.data.lng, config.DUP_RADIUS_M);
         if (dups.length) { pending = v.data; return showDup(dups); }
       }
       await persist(v.data);
@@ -524,7 +538,12 @@
     if (pw.length < 10) return void ($('#npErr').textContent = 'Mot de passe : 10 caractères minimum.');
     guarded(async () => { await api.updatePassword(pw); $('#npPass').value = ''; $('#dlgNewPass').close(); toast('Mot de passe changé.'); });
   });
-  api.onAuthChange(ev => { if (ev === 'PASSWORD_RECOVERY') { $('#npErr').textContent = ''; $('#dlgNewPass').showModal(); } else loadAll().catch(() => {}); });
+  api.onAuthChange(ev => { if (ev === 'PASSWORD_RECOVERY') { $('#npErr').textContent = ''; $('#dlgNewPass').showModal(); return; }
+    if (starting) return;                                                  // le premier chargement est déjà en route
+    const u = api.user(), same = u.id && ['id', 'anonymous', 'email', 'role'].every(k => u[k] === lastWho[k]);
+    if (ev === 'SIGNED_IN' && same && Date.now() - lastStart < 60e3) return;   // simple retour sur l'onglet, données fraîches : inutile de tout recharger
+    loadAll().catch(() => {});
+  });
 
   /* Changer d'e-mail ou de mot de passe : confirmé par un code reçu par e-mail, saisi sur le site */
   const sec = { mode: '', newMail: '' };
@@ -865,5 +884,5 @@
 
   /* ========= Démarrage ========= */
   renderChips(); render(); layoutSheet();
-  api.init().then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).catch(e => toast(e && e.message ? e.message : 'Connexion au serveur impossible.'));
+  api.init().finally(() => { starting = false; }).then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).catch(e => toast(e && e.message ? e.message : 'Connexion au serveur impossible.'));
 })();

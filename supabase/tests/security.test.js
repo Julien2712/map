@@ -21,6 +21,7 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   await admin.query(sql('supabase/migrations/20261208000000_private_photos_and_file_purge.sql'));
   await admin.query(sql('supabase/migrations/20261208000001_revoke_private_internal_functions.sql'));
   await admin.query(sql('supabase/migrations/20261209000000_address.sql'));
+  for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261227000000_photo_moderation_hardening.sql'));   // relançable
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
 
@@ -276,6 +277,35 @@ ligne2',48.17,2.25)`);
   await admin.query(`delete from public.reports where id='${SP}'`);
   r = await admin.query(`select count(*)::int n from public.photo_trash where path in ('${f1}','${f2}')`); ok('supprimer un signalement met ses 2 fichiers en file', r.rows[0].n === 2, r.rows);
   r = await as('authenticated', anonJ(G), `select private.purge_resolved_reports()`); ok('les clients ne peuvent pas lancer la purge', !!r.err, r);
+
+  // --- durcissement de la modération des photos
+  console.log('\n[Modération des photos]');
+  const Q = await mkUser(null, true);                                                // auteur neuf (quota d'envoi intact)
+  const HP = (await as('authenticated', anonJ(Q), `insert into public.reports (title,category,severity,place,lat,lng) values ('Échange','voirie',2,'Rue',48.17,2.25) returning id`)).rows[0].id;
+  const g1 = `${Q}/dddddddd-dddd-4ddd-8ddd-dddddddddd01.jpg`, g2 = `${Q}/dddddddd-dddd-4ddd-8ddd-dddddddddd02.jpg`, g3 = `${Q}/dddddddd-dddd-4ddd-8ddd-dddddddddd03.jpg`;
+  const put = f => `insert into storage.objects (bucket_id,name,owner_id) values ('report-photos','${f}','${Q}')`;
+  r = await as('authenticated', anonJ(Q), put(g1)); ok('envoi normal d\'une photo', !r.err, r);
+  r = await as('authenticated', anonJ(Q), `insert into public.report_photos (report_id,path) values ('${HP}','${g1}')`); ok('rattachement normal', !r.err, r);
+  await as('authenticated', userJ(ADM), `update public.report_photos set approved=true where path='${g1}'`);
+  r = await as('authenticated', anonJ(Q), `delete from storage.objects where name='${g1}'`); ok('l\'auteur ne peut pas retirer le fichier d\'une photo en ligne', r.count === 0, r);
+  await admin.query('delete from storage.objects where name=$1', [g1]);              // même si le fichier manquait…
+  r = await as('authenticated', anonJ(Q), put(g1)); ok('…il ne peut pas en remettre un autre à la place', !!r.err, r);
+  await admin.query(put(g1));
+  r = await as('anon', {}, `select 1 from public.report_photos where path='${g1}'`); ok('photo validée visible du public', r.count === 1, r);
+  await as('authenticated', userJ(ADM), `update public.reports set hidden=true where id='${HP}'`);
+  r = await as('anon', {}, `select 1 from public.report_photos where path='${g1}'`); ok('signalement masqué : photo invisible du public', r.count === 0, r);
+  r = await as('anon', {}, `select 1 from storage.objects where name='${g1}'`); ok('signalement masqué : fichier non lisible du public', r.count === 0, r);
+  r = await as('authenticated', anonJ(H), `select 1 from public.report_photos where path='${g1}'`); ok('signalement masqué : photo invisible des autres visiteurs', r.count === 0, r);
+  r = await as('authenticated', anonJ(Q), `select 1 from public.report_photos where path='${g1}'`); ok('l\'auteur la voit toujours', r.count === 1, r);
+  r = await as('authenticated', userJ(ADM), `select 1 from public.report_photos where path='${g1}'`); ok('l\'admin la voit toujours', r.count === 1, r);
+  await as('authenticated', userJ(ADM), `update public.reports set hidden=false where id='${HP}'`);
+  r = await as('anon', {}, `select 1 from public.report_photos where path='${g1}'`); ok('réaffiché : photo de nouveau visible', r.count === 1, r);
+  r = await as('authenticated', anonJ(Q), `delete from public.report_photos where path='${g1}'`); ok('l\'auteur retire la photo de son signalement', r.count === 1, r);
+  r = await as('authenticated', anonJ(Q), `delete from storage.objects where name='${g1}'`); ok('…puis son fichier', r.count === 1, r);
+  await admin.query(`insert into storage.objects (bucket_id,name,owner_id,created_at) values ('report-photos','${g2}','${Q}',now()-interval '25 hours'),('report-photos','${g3}','${Q}',now())`);
+  await admin.query('select private.purge_resolved_reports()');
+  r = await admin.query('select path from public.photo_trash where path in ($1,$2)', [g2, g3]); ok('fichier orphelin de plus de 24 h mis en file, le récent est gardé', r.rows.length === 1 && r.rows[0].path === g2, r.rows);
+  r = await admin.query('select count(*)::int n from public.photo_trash t join public.report_photos p on p.path=t.path'); ok('aucune photo en service dans la file', r.rows[0].n === 0, r.rows);
 
   console.log(`\n=== ${pass} réussis, ${fail} échoués ===`);
   await admin.end(); await pg.stop(); process.exit(fail ? 1 : 0);

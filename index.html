@@ -8,7 +8,7 @@
 
 <!-- Sécurité : tout vient du site lui-même (sauf les tuiles de la carte et la base de données).
      Aucun script, style ou gestionnaire d'événement « inline » n'est autorisé. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://ipimmvqrzcrenptanoks.supabase.co; font-src 'self'; connect-src 'self' https://ipimmvqrzcrenptanoks.supabase.co https://api-adresse.data.gouv.fr; frame-src https://challenges.cloudflare.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://ipimmvqrzcrenptanoks.supabase.co; font-src 'self'; connect-src 'self' https://ipimmvqrzcrenptanoks.supabase.co https://data.geopf.fr https://api-adresse.data.gouv.fr; frame-src https://challenges.cloudflare.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 
 <meta name="theme-color" id="metaTheme" content="#2f4a3a" media="(prefers-color-scheme: light)">
@@ -18,9 +18,11 @@
 <link rel="alternate icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png?v=4">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://ipimmvqrzcrenptanoks.supabase.co" crossorigin>
+<link rel="preconnect" href="https://tile.openstreetmap.org">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=31">
+<link rel="stylesheet" href="assets/css/style.css?v=32">
 </head>
 <body>
 

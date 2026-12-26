@@ -7,7 +7,9 @@ Pith.backends.supabase = (() => {
   const { config, model, utils } = Pith;
   const COLS = 'id,title,category,severity,place,address,description,lat,lng,up_count,down_count,flag_count,status,resolved_by,resolved_at,hidden,created_at,updated_at';
   const listeners = [];
-  let sb, pendingSignup = null, cur = { id: null, anonymous: true, email: null, role: null, name: null };
+  // Avant init() (ou si la bibliothèque n'a pas pu se charger), toute action renvoie un message clair.
+  let sb = new Proxy({}, { get() { throw new Error('Connexion au serveur impossible. Recharge la page.'); } });
+  let pendingSignup = null, cur = { id: null, anonymous: true, email: null, role: null, name: null };
 
   // Traduit les erreurs techniques en messages clairs (les messages de la base sont déjà en français).
   function fail(error, fallback) {
@@ -33,8 +35,9 @@ Pith.backends.supabase = (() => {
     if (!u) { cur = { id: null, anonymous: true, email: null, role: null, name: null }; return; }
     cur = { id: u.id, anonymous: !!u.is_anonymous, email: u.email || null, role: null, name: null };
     if (!cur.anonymous) {
-      await sb.rpc('complete_signup');                                   // crée le profil la 1re fois (sans effet ensuite)
-      const p = await sb.from('profiles').select('role,display_name').eq('id', u.id).maybeSingle();
+      const read = () => sb.from('profiles').select('role,display_name').eq('id', u.id).maybeSingle();
+      let p = await read();
+      if (!p.data) { await sb.rpc('complete_signup'); p = await read(); }  // crée le profil la 1re fois seulement
       if (p.data) { cur.role = p.data.role === 'admin' ? 'admin' : 'user'; cur.name = p.data.display_name || null; }
     }
   }
@@ -42,6 +45,7 @@ Pith.backends.supabase = (() => {
      moins de données, et le captcha n'est demandé qu'à ceux qui agissent. */
   async function ensureSession() {
     const { data } = await sb.auth.getSession();
+    if (data.session && data.session.user.id === cur.id) return;          // session déjà connue : rien à recharger
     if (!data.session) {
       const captchaToken = await Pith.captcha.token();
       check(await sb.auth.signInAnonymously(captchaToken ? { options: { captchaToken } } : undefined), 'Impossible d’ouvrir une session.');
@@ -50,19 +54,24 @@ Pith.backends.supabase = (() => {
   }
   const ghost = () => !cur.id;                                           // pas encore de session : rien à lire côté « mes données »
 
+  const chunks = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
+  /* Liens de photos déjà obtenus, réutilisés pendant 50 min : la même image n'est pas retéléchargée à chaque vote. Vidé quand on change de session. */
+  const signed = new Map();
+
   /* Ajoute à chaque signalement sa photo (si on a le droit de la voir : validée, ou la nôtre, ou on est admin). */
   async function withPhotos(raw) {
     const list = raw || [], ids = list.map(r => r.id).filter(utils.isUuid);
     if (!ids.length) return [];
-    const ph = (await sb.from('report_photos').select('id,report_id,path,approved').in('report_id', ids).order('created_at')).data || [];
+    // Par paquets de 100 : au-delà, l'adresse de la requête serait trop longue et les photos ne s'afficheraient plus.
+    const ph = (await Promise.all(chunks(ids, 100).map(part => sb.from('report_photos').select('id,report_id,path,approved').in('report_id', part).order('created_at')))).flatMap(r => r.data || []);
     /* Photos privées : un lien temporaire (2 h) par photo, que le serveur n'accorde que si on a le droit de la voir. */
-    const signed = new Map(), paths = ph.map(x => x.path).filter(x => typeof x === 'string' && model.PATH.test(x));
-    if (paths.length) {
-      const sg = await sb.storage.from('report-photos').createSignedUrls(paths, 7200);
-      for (const x of (sg.data || [])) if (x && !x.error && x.path && x.signedUrl) signed.set(x.path, x.signedUrl);
-    }
+    const now = Date.now(), paths = ph.map(x => x.path).filter(x => typeof x === 'string' && model.PATH.test(x) && !(signed.has(x) && signed.get(x).until > now));
+    await Promise.all(chunks(paths, 500).map(async part => {
+      const sg = await sb.storage.from('report-photos').createSignedUrls(part, 7200);
+      for (const x of (sg.data || [])) if (x && !x.error && x.path && x.signedUrl) signed.set(x.path, { url: x.signedUrl, until: now + 3000e3 });
+    }));
     const by = new Map();
-    for (const x of ph) { if (!by.has(x.report_id)) by.set(x.report_id, []); by.get(x.report_id).push({ id: x.id, path: x.path, approved: x.approved === true, signed: signed.get(x.path) }); }
+    for (const x of ph) { if (!by.has(x.report_id)) by.set(x.report_id, []); by.get(x.report_id).push({ id: x.id, path: x.path, approved: x.approved === true, signed: (signed.get(x.path) || {}).url }); }
     return list.map(r => model.fromRow({ ...r, photos: by.get(r.id) || [] })).filter(Boolean);
   }
   const one = async id => (await withPhotos([check(await sb.from('reports').select(COLS).eq('id', id).single())]))[0];
@@ -70,11 +79,12 @@ Pith.backends.supabase = (() => {
   return {
     name: 'supabase',
     async init() {
+      if (!window.supabase) throw new Error('Connexion au serveur impossible. Recharge la page.');
       sb = window.supabase.createClient(config.SUPABASE_URL, config.SUPABASE_KEY, {
         auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' }
       });
       // setTimeout : on n'appelle jamais Supabase depuis son propre rappel (risque de blocage connu).
-      sb.auth.onAuthStateChange(event => { setTimeout(async () => { if (event !== 'TOKEN_REFRESHED') await refreshUser().catch(() => {}); listeners.forEach(f => f(event)); }, 0); });
+      sb.auth.onAuthStateChange(event => { if (event === 'INITIAL_SESSION') return; if (event === 'SIGNED_OUT') signed.clear(); setTimeout(async () => { if (event !== 'TOKEN_REFRESHED') await refreshUser().catch(() => {}); listeners.forEach(f => f(event)); }, 0); });
       await refreshUser();
     },
     user() { return { ...cur }; },
@@ -201,7 +211,7 @@ Pith.backends.supabase = (() => {
       let paths = [];
       if (withReports && !ghost()) {                                      // on récupère les photos avant que le lien auteur disparaisse
         const ids = [...await this.myReportIds()];
-        if (ids.length) paths = ((await sb.from('report_photos').select('path').in('report_id', ids)).data || []).map(x => x.path).filter(Boolean);
+        paths = (await Promise.all(chunks(ids, 100).map(part => sb.from('report_photos').select('path').in('report_id', part)))).flatMap(r => r.data || []).map(x => x.path).filter(Boolean);
       }
       if (ghost()) { await sb.auth.signOut({ scope: 'local' }); return; }  // aucune session : rien n'est stocké côté serveur
       check(await sb.rpc('delete_my_account', { delete_reports: !!withReports }), 'Suppression impossible.');
