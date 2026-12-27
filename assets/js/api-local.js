@@ -118,7 +118,7 @@ Pith.backends.local = (() => {
       r.flag_count = db.flags[id].length; if (r.flag_count >= 3) r.hidden = true; save(); return out(r);
     },
     async nearby(lat, lng, radius) {
-      return db.reports.filter(r => !r.hidden && r.status === 'open')
+      return db.reports.filter(r => !r.hidden && r.status !== 'resolved')
         .map(r => ({ r, d: dist({ lat, lng }, r) })).filter(x => x.d <= Math.min(200, Math.max(5, radius))).sort((a, b) => a.d - b.d).slice(0, 5)
         .map(x => ({ ...out(x.r), distance: Math.round(x.d) })).filter(x => x.id);
     },

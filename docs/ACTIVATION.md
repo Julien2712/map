@@ -10,7 +10,7 @@ Dans le tableau de bord Supabase :
 
 ## B. Cloudflare Turnstile (anti-robot gratuit)
 1. Crée un compte sur <https://dash.cloudflare.com>, puis menu **Turnstile > Add widget**.
-2. Nom : « Pithiviers Signalements ». Domaines : ton futur domaine, plus `localhost` pour tester. Mode : **Managed**.
+2. Nom : « Pithiviers Signalements ». Domaines : `julien2712.github.io` (adresse actuelle), `localhost` pour tester, et plus tard ton vrai domaine. Mode : **Managed**.
 3. Cloudflare te donne deux clés :
    - la **clé de site** (Site key) : publique, elle va dans `assets/js/config.js` à la ligne `TURNSTILE_SITEKEY: '…'` ;
    - la **clé secrète** (Secret key) : **à ne jamais mettre dans le code ni dans un message**, elle va seulement dans Supabase (étape 4).

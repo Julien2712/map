@@ -24,7 +24,10 @@ Rubrique **À examiner** :
 - si le signalement est correct, clique **Réafficher** ;
 - sinon, **supprime-le**.
 
-## 5. Marquer un problème comme réparé
+## 5. Prendre en charge, puis marquer comme réparé
+Quand quelqu'un s'occupe du problème, clique **Prendre en charge** (sur la fiche ou dans l'administration). Tout le monde voit « Pris en charge » et l'auteur est prévenu à sa prochaine visite. **Remettre ouvert** annule.
+
+Une fois réparé :
 1. Clique sur le signalement (carte ou liste).
 2. Bouton **Marquer réparé**. Il disparaît aussitôt de la carte et de la liste pour les visiteurs.
 3. Il est **supprimé automatiquement 24 heures plus tard**, avec ses photos.

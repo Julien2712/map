@@ -74,10 +74,21 @@ Pith.utils = (() => {
   }
 
   let timer;
-  function toast(msg) {
-    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(timer); timer = setTimeout(() => t.classList.remove('show'), 3500);
+  /* Notification : type 'ok' (coche verte), 'info' ou 'error'. « popover » la place au-dessus des fenêtres ouvertes. */
+  const TOAST_ICO = { ok: 'M5 10.5l3.4 3.4L15 7', info: 'M10 9v5M10 6v.2', error: 'M10 5.5v5.5M10 14v.2' };
+  let toastEnd;
+  function toast(msg, type = 'ok') {
+    const t = $('#toast'), k = TOAST_ICO[type] ? type : 'ok', text = String(msg), up = typeof t.showPopover === 'function';
+    clearTimeout(timer); clearTimeout(toastEnd);
+    if (up) { t.popover = 'manual'; try { t.hidePopover(); } catch { /* déjà fermée */ } try { t.showPopover(); } catch { /* reste affichée par le style */ } }
+    t.className = 'toast ' + k;
+    t.innerHTML = `<i aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="${TOAST_ICO[k]}"/></svg></i><span></span>`;
+    t.lastElementChild.textContent = text;                         // texte brut : jamais interprété comme du HTML
+    void t.offsetWidth; t.classList.add('show');
+    timer = setTimeout(() => {
+      t.classList.remove('show');
+      if (up) toastEnd = setTimeout(() => { try { t.hidePopover(); } catch { /* déjà fermée */ } }, 300);
+    }, Math.min(8000, Math.max(3500, text.length * 70)));
   }
-
   return { $, iso, addDays, todayISO, esc, uid, isUuid, reverseAddress, ago, fmtDate, safeGet, safeSet, safeDel, distance, sha256, compressImage, toast };
 })();

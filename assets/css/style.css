@@ -79,7 +79,7 @@ body.has-card .panel{bottom:auto;max-height:calc(100% - 84px - 14px - 260px)}
 .picked{filter:drop-shadow(0 0 4px rgba(192,98,58,.7))}
 
 /* Bandeau mode « choisir sur la carte » */
-.banner{top:84px;left:50%;transform:translateX(-50%);padding:10px 16px;display:none;background:var(--btn);color:#fff;border-color:var(--btn)}
+.banner{top:84px;left:50%;transform:translateX(-50%);padding:10px 16px;display:none;background:var(--white);color:var(--ink);font-weight:500}
 body.picking .banner{display:flex;gap:12px;align-items:center}
 body.picking #map{cursor:crosshair}
 body.picking .panel,body.picking .card{display:none!important}
@@ -107,8 +107,14 @@ dialog::backdrop{background:rgba(31,43,35,.45)}
 .admin-item .btns{display:flex;gap:6px;flex:none}
 .sect{font-family:var(--serif);font-size:16px;margin:14px 0 0;color:var(--green)}
 
-.toast{position:fixed;z-index:2000;left:50%;bottom:24px;transform:translate(-50%,20px);background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:12px;opacity:0;pointer-events:none;transition:.25s;max-width:calc(100% - 24px);text-align:center}
+/* Notifications : claires en mode clair, sombres en mode sombre */
+.toast{position:fixed;z-index:2000;inset:auto auto 26px 50%;margin:0;width:max-content;max-width:min(460px,calc(100vw - 32px));display:flex;align-items:center;gap:12px;padding:11px 18px 11px 12px;background:var(--white);color:var(--ink);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 34px rgba(20,30,24,.22),0 2px 6px rgba(20,30,24,.10);font:500 14.5px/1.4 var(--sans);text-align:left;overflow:hidden;overflow-wrap:anywhere;opacity:0;transform:translate(-50%,16px) scale(.97);pointer-events:none;transition:opacity .22s ease,transform .28s cubic-bezier(.2,.9,.3,1.15)}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+.toast:not(.show):empty{display:none}
+.toast i{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--btn);color:#fff}
+.toast i svg{width:18px;height:18px}
+.toast.info i{background:#3e6f8e}
+.toast.error i{background:var(--clay)}
 .demo-unused{position:fixed;z-index:400;left:50%;transform:translateX(-50%);bottom:8px;font-size:11px;background:var(--white);border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--ink-soft)}
 
 /* Couleurs par catégorie (évite les styles inline, compatible CSP stricte) */
@@ -589,3 +595,24 @@ dialog>.dlg{margin:14px 0;padding-top:10px;padding-bottom:10px;max-height:calc(1
 
 /* Adresse exacte sous le lieu */
 .meta .addr{display:block;margin-top:2px;font-size:.86em;opacity:.8}
+
+/* Statut « pris en charge » */
+.evt p .prog{color:var(--green);font-weight:700}
+.banner-state.prog{border-left:3px solid var(--moss);color:var(--ink)}
+.state-tag.prog{color:var(--green);border-color:currentColor}
+.act-group>.btn:last-child:nth-child(odd){grid-column:1/-1}
+/* Formulaire : photo et position en premier, gros boutons faciles à toucher */
+#formTitle{outline:none}
+#dlgForm .pick-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#dlgForm .pick-row .btn{width:100%;min-height:44px;justify-content:center;text-align:center;white-space:nowrap}
+#dlgForm .pick-row .hint{grid-column:1/-1;margin:0}
+/* Téléphone : la notification arrive en haut, sous la barre, pour ne pas cacher les boutons de la fiche */
+@media (max-width:760px){.toast{inset:76px auto auto 50%;transform:translate(-50%,-16px) scale(.97)}}
+/* Petits téléphones : titre qui ne passe plus sous les boutons */
+@media (max-width:400px){
+  .brand b{font-size:17px}
+  .topbar .logo{width:30px;height:30px}
+  .topbar,.brand{gap:6px}
+  .topbar{padding-left:8px}
+}
+@media (max-width:340px){body:has(#btnAdminOpen:not([hidden])) .brand b{display:none}}

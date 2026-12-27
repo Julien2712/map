@@ -70,7 +70,7 @@
     const q = filter.q.toLowerCase();
     return reports
       .filter(r => !r.hidden)
-      .filter(r => r.status === 'open')
+      .filter(r => r.status !== 'resolved')
       .filter(r => !filter.cats.size || filter.cats.has(r.category))
       .filter(r => !filter.mine || myIds.has(r.id))
       .filter(r => !q || (r.title + ' ' + r.place + ' ' + r.description).toLowerCase().includes(q))
@@ -87,7 +87,7 @@
     $('#btnReset').hidden = !(filter.cats.size || filter.sev || filter.mine || filter.q);
   }
   /* Listes du formulaire : fixes, remplies une seule fois. */
-  $('#fCat').innerHTML = Object.entries(cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
+  $('#fCat').innerHTML = '<option value="" disabled selected>Choisir…</option>' + Object.entries(cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
   $('#fSev').innerHTML = '<option value="" disabled selected>Choisir…</option>'
     + Object.entries(severities).map(([k, s]) => `<option value="${k}">${esc(s.label)} · ${esc(s.hint)}</option>`).join('');
 
@@ -111,7 +111,7 @@
     $('#list').innerHTML = n ? list.map(r =>
       `<button type="button" class="evt cat-${r.category}${r.status === 'resolved' ? ' resolved' : ''}" data-id="${esc(r.id)}" aria-current="${r.id === selectedId}">
         <div class="date-badge"><b>${r.up}</b><span>avis</span></div>
-        <div class="evt-body"><h3>${esc(r.title)}${sevTag(r)}</h3><p>${esc(r.place)} · ${esc(ago(r.createdAt))}</p></div></button>`).join('')
+        <div class="evt-body"><h3>${esc(r.title)}${sevTag(r)}</h3><p>${r.status === 'progress' ? '<b class="prog">Pris en charge</b> · ' : ''}${esc(r.place)} · ${esc(ago(r.createdAt))}</p></div></button>`).join('')
       : '<div class="empty">Aucun signalement ne correspond.<br>Un problème près de chez toi ? Signale-le !</div>';
   }
 
@@ -131,7 +131,7 @@
   }
   function addCluster(g) {
     const lat = g.reduce((a, r) => a + r.lat, 0) / g.length, lng = g.reduce((a, r) => a + r.lng, 0) / g.length;
-    const sev = Math.max(...g.map(r => r.status === 'open' ? r.severity : 1));
+    const sev = Math.max(...g.map(r => r.status !== 'resolved' ? r.severity : 1));
     L.marker([lat, lng], { icon: clusterIcon(g.length, sev), title: `${g.length} signalements`, keyboard: true })
       .on('click', () => {
         if (picking) { pickedLatLng = L.latLng(lat, lng); return endPick(); }
@@ -148,6 +148,11 @@
     return `<div class="gallery n${r.photos.length}">${r.photos.map((p, i) => `<div class="photo-wrap"><img class="photo" src="${esc(p.url)}" alt="Photo ${i + 1} sur ${r.photos.length} du problème signalé" loading="lazy" referrerpolicy="no-referrer">${p.approved ? '' : '<span class="photo-pending">En attente</span>'}</div>`).join('')}</div>`
       + (pending ? `<p class="hint">${pending > 1 ? pending + ' photos en attente' : '1 photo en attente'} de validation (visible${pending > 1 ? 's' : ''} par toi seulement).</p>` : '');
   };
+  /* Statuts : ouvert → pris en charge → réparé (administrateur seulement, vérifié par la base). */
+  const STATUS_OF = { resolve: 'resolved', progress: 'progress', reopen: 'open' };
+  const statusBtn = (r, attr, extra = '') => r.status === 'progress'
+    ? `<button class="btn small" type="button" ${attr}="reopen"${extra}>Remettre ouvert</button>`
+    : `<button class="btn small" type="button" ${attr}="progress"${extra}>Prendre en charge</button>`;
   function renderCard() {
     const r = reports.find(x => x.id === selectedId && !x.hidden);
     const card = $('#card');
@@ -156,7 +161,8 @@
     const c = cats[r.category], conf = model.confidence(r), mine = myIds.has(r.id), v = myVotes.get(r.id) || 0;
     card.className = `float card cat-${r.category}`;
     const state = r.status === 'resolved'
-      ? `<p class="banner-state">${r.resolvedBy === 'admin' ? 'Marqué comme réparé par l’administration.' : 'Probablement réparé : plusieurs personnes disent que ce n’est plus le cas.'} Il sera supprimé automatiquement dans ${purgeIn(r)} h.</p>` : '';
+      ? `<p class="banner-state">${r.resolvedBy === 'admin' ? 'Marqué comme réparé par l’administration.' : 'Probablement réparé : plusieurs personnes disent que ce n’est plus le cas.'} Il sera supprimé automatiquement dans ${purgeIn(r)} h.</p>`
+      : r.status === 'progress' ? '<p class="banner-state prog"><b>Pris en charge.</b> L’administration du site s’en occupe ; il reste affiché jusqu’à la réparation.</p>' : '';
     card.innerHTML = `<div class="card-band"></div><div class="card-inner">
       <button class="btn small icon close" type="button" data-act="close" aria-label="Fermer la fiche">✕</button>
       <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag(r)}</div>
@@ -184,7 +190,7 @@
         ${mine || isAdmin() ? `<div class="act-label">${isAdmin() ? 'Administration' : 'Mon signalement'}</div>
         <div class="act-group">
           <button class="btn small" type="button" data-act="edit">Modifier</button>
-          ${isAdmin() ? `<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : 'Marquer réparé'}</button><button class="btn small" type="button" data-act="hide">Masquer</button>` : ''}
+          ${isAdmin() ? `${r.status === 'resolved' ? '' : statusBtn(r, 'data-act')}<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : 'Marquer réparé'}</button><button class="btn small" type="button" data-act="hide">Masquer</button>` : ''}
           <button class="btn small danger" type="button" data-act="delete">Supprimer</button>
         </div>` : ''}
         ${!mine ? `<button class="act-flag" type="button" data-act="flag"${myFlags.has(r.id) ? ' disabled' : ''}>${myFlags.has(r.id) ? '⚑ Abus signalé' : '⚑ Signaler un abus'}</button>` : ''}
@@ -196,29 +202,45 @@
   function setHash(id) {
     try { history.replaceState(null, '', id ? '#r=' + encodeURIComponent(id) : location.pathname + location.search); } catch { /* file:// */ }
   }
+  /* Centre un point dans la partie de la carte réellement visible : entre la liste et la fiche sur PC, au-dessus de la fiche (ou de la liste) sur téléphone. */
+  function flyToVisible(ll, zoom) {
+    const box = map.getContainer().getBoundingClientRect(), rect = s => { const e = $(s), r = e && e.getBoundingClientRect(); return r && r.width && r.height ? r : null; };
+    const card = rect('#card'), panel = rect('.panel'), bar = rect('.topbar');
+    let left = box.left, right = box.right, bottom = box.bottom;
+    if (matchMedia('(max-width:760px)').matches) bottom = (card || panel || box).top || box.bottom;
+    else { if (panel) left = panel.right; if (card) right = card.left; }
+    const top = bar ? bar.bottom : box.top;
+    if (right - left < 80 || bottom - top < 80) return map.flyTo(ll, zoom, { duration: .6 });
+    const shift = L.point((box.left + box.right - left - right) / 2, (box.top + box.bottom - top - bottom) / 2 - 16);   // 16 px : la pointe du repère est sous son dessin
+    map.flyTo(map.unproject(map.project(ll, zoom).add(shift), zoom), zoom, { duration: .6 });
+  }
   function select(id, fly = true) {
     selectedId = id; setHash(id);
     const r = reports.find(x => x.id === id);
     render();
-    if (r && fly) map.flyTo([r.lat, r.lng], Math.max(map.getZoom(), 17), { duration: .6 });
+    if (r && fly) flyToVisible([r.lat, r.lng], Math.max(map.getZoom(), 17));
   }
   const deselect = () => { selectedId = null; setHash(null); render(); };
   const replace = r => { if (!r) return; const i = reports.findIndex(x => x.id === r.id); i >= 0 ? reports[i] = r : reports.unshift(r); };
 
   async function guarded(fn, fallback) {
     if (busy) return; busy = true;
-    try { return await fn(); } catch (e) { toast(e && e.message ? e.message : fallback || 'Une erreur est survenue.'); } finally { busy = false; }
+    try { return await fn(); } catch (e) { toast(e && e.message ? e.message : fallback || 'Une erreur est survenue.', 'error'); } finally { busy = false; }
   }
 
-  /* Prévient l'auteur quand un de ses signalements est passé « réparé » depuis sa dernière visite */
-  const SEEN = 'pith_seen_resolved';
+  /* Prévient l'auteur quand un de ses signalements a été pris en charge ou réparé depuis sa dernière visite */
+  function notifyStatus(status, key, one, many) {
+    let seen; try { seen = new Set(JSON.parse(utils.safeGet(localStorage, key) || '[]').filter(isUuid)); } catch { seen = new Set(); }
+    const first = !utils.safeGet(localStorage, key);
+    const now = reports.filter(r => r.status === status && myIds.has(r.id)), fresh = now.filter(r => !seen.has(r.id));
+    if (fresh.length || first) utils.safeSet(localStorage, key, JSON.stringify(now.map(r => r.id).slice(0, 200)));
+    if (!fresh.length || first) return false;
+    toast(fresh.length === 1 ? `Bonne nouvelle : « ${fresh[0].title} » ${one}.` : `Bonne nouvelle : ${fresh.length} de tes signalements ${many}.`);
+    return true;
+  }
   function notifyRepaired() {
-    let seen; try { seen = new Set(JSON.parse(utils.safeGet(localStorage, SEEN) || '[]').filter(isUuid)); } catch { seen = new Set(); }
-    const first = !utils.safeGet(localStorage, SEEN);
-    const fixed = reports.filter(r => r.status === 'resolved' && myIds.has(r.id));
-    const fresh = fixed.filter(r => !seen.has(r.id));
-    if (fresh.length && !first) toast(fresh.length === 1 ? `Bonne nouvelle : « ${fresh[0].title} » est marqué comme réparé.` : `Bonne nouvelle : ${fresh.length} de tes signalements sont marqués comme réparés.`);
-    if (fresh.length || first) utils.safeSet(localStorage, SEEN, JSON.stringify(fixed.map(r => r.id).slice(0, 200)));
+    notifyStatus('progress', 'pith_seen_progress', 'est pris en charge', 'sont pris en charge');
+    notifyStatus('resolved', 'pith_seen_resolved', 'est marqué comme réparé', 'sont marqués comme réparés');
   }
 
   /* Si plusieurs chargements se chevauchent, seul le dernier lancé compte (un ancien résultat n'écrase jamais un plus récent). */
@@ -271,7 +293,7 @@
     if (act === 'share') {
       const url = location.origin + location.pathname + '#r=' + encodeURIComponent(r.id);
       if (navigator.share && matchMedia('(pointer:coarse)').matches) return navigator.share({ title: r.title, text: `${r.title} — ${r.place}`, url }).catch(() => {});
-      return (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Lien copié.')).catch(() => toast(url));
+      return (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Lien copié.')).catch(() => toast(url, 'info'));
     }
     if (act === 'edit') return openForm(r);
     guarded(async () => {
@@ -288,8 +310,9 @@
       } else if (act === 'delete') {
         if (!await ask({ title: 'Supprimer ce signalement ?', text: 'Il disparaîtra définitivement de la carte, avec ses photos. Cette action est irréversible.', tone: 'danger', ok: 'Supprimer' })) return;
         await api.deleteReport(r.id); reports = reports.filter(x => x.id !== r.id); selectedId = null; setHash(null); toast('Signalement supprimé.');
-      } else if (act === 'resolve' || act === 'reopen') {
-        replace(await api.updateReport(r.id, { status: act === 'resolve' ? 'resolved' : 'open' }));
+      } else if (['resolve', 'progress', 'reopen'].includes(act)) {
+        replace(await api.updateReport(r.id, { status: STATUS_OF[act] }));
+        if (act === 'progress') toast('Marqué « pris en charge » : tout le monde le voit.');
       } else if (act === 'hide') {
         replace(await api.updateReport(r.id, { hidden: true })); selectedId = null; setHash(null); toast('Signalement masqué.');
       }
@@ -299,17 +322,17 @@
 
   /* ========= Géolocalisation (uniquement sur clic, jamais envoyée au serveur) ========= */
   function locate(done) {
-    if (!navigator.geolocation) return toast('La localisation n’est pas disponible sur cet appareil.');
+    if (!navigator.geolocation) return toast('La localisation n’est pas disponible sur cet appareil.', 'error');
     navigator.geolocation.getCurrentPosition(p => {
       const ll = L.latLng(p.coords.latitude, p.coords.longitude);
-      if (!config.BOUNDS.contains(ll)) return toast('Tu n’es pas à Pithiviers : place le point à la main sur la carte.');
+      if (!config.BOUNDS.contains(ll)) return toast('Tu n’es pas à Pithiviers : place le point à la main sur la carte.', 'info');
       done(ll);
-    }, () => toast('Localisation refusée ou indisponible.'), { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
+    }, () => toast('Localisation refusée ou indisponible.', 'error'), { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
   }
   $('#btnLocate').addEventListener('click', () => locate(ll => {
     meLayer.clearLayers();
     L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#3e6f8e', fillOpacity: 1, interactive: false }).addTo(meLayer);
-    map.flyTo(ll, 17, { duration: .6 });
+    flyToVisible(ll, 17);
   }));
 
   /* ========= Tiroir mobile : 3 positions (réduit / moitié / plein) ========= */
@@ -390,7 +413,7 @@
     } else { pickedLatLng = null; pickedAddress = null; geoKey = ''; }
     autoPlace = '';
     clearPhoto(); keptPhotos = r ? r.photos.map(p => ({ ...p })) : []; drawPhotos();
-    showPicked(); openedAt = Date.now(); $('#dlgForm').showModal(); $('#fTitle').focus();
+    showPicked(); openedAt = Date.now(); $('#dlgForm').showModal(); $('#formTitle').focus();       // le titre, pas un champ : le clavier du téléphone ne cache pas la photo et la position
   }
   $('#btnAdd').addEventListener('click', () => openForm(null));
 
@@ -518,7 +541,7 @@
     try { await api.confirmSignup($('#scCode').value.trim()); $('#dlgAccount').close(); await loadAll(); toast('Compte activé, bienvenue !'); }
     catch (e) { $('#scErr').textContent = (e && e.message) || 'Code incorrect ou expiré.'; }
   });
-  $('#scLater').addEventListener('click', async () => { $('#dlgAccount').close(); await loadAll(); toast('Tu pourras aussi activer ton compte avec le bouton du mail.'); });
+  $('#scLater').addEventListener('click', async () => { $('#dlgAccount').close(); await loadAll(); toast('Tu pourras aussi activer ton compte avec le bouton du mail.', 'info'); });
 
   $('#loginForm').addEventListener('submit', ev => {
     ev.preventDefault(); const err = $('#loginErr'); err.textContent = '';
@@ -639,7 +662,7 @@
   let admSort = 'recent';
   $('#btnAddr').addEventListener('click', () => guarded(async () => {
     const todo = reports.filter(r => !r.address); let ok = 0;
-    if (!todo.length) return toast('Tous les signalements ont déjà une adresse.');
+    if (!todo.length) return toast('Tous les signalements ont déjà une adresse.', 'info');
     const btn = $('#btnAddr'); btn.disabled = true;
     try {
       for (const [i, r] of todo.entries()) {
@@ -656,7 +679,7 @@
   const repRow = r => {
     const c = cats[r.category];
     const thumbs = r.photos.map(ph => ph.url ? `<span class="athumb${ph.approved ? '' : ' pend'}" title="${ph.approved ? 'Photo validée' : 'Photo en attente de validation'}"><img class="photo" src="${esc(ph.url)}" alt="Photo de « ${esc(r.title)} »" referrerpolicy="no-referrer" loading="lazy">${ph.approved ? '' : '<i>en attente</i>'}</span>` : '').join('');
-    const state = [r.hidden ? '<span class="state-tag">Masqué</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''} d’abus</span>` : ''].join('');
+    const state = [r.status === 'progress' ? '<span class="state-tag prog">Pris en charge</span>' : '', r.hidden ? '<span class="state-tag">Masqué</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''} d’abus</span>` : ''].join('');
     return `<div class="admin-item cat-${esc(r.category)}"><div class="ai-top"><div class="ai-main">
         <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag(r)}${state}</div>
         <b class="ai-title">${esc(r.title)}</b>
@@ -664,13 +687,13 @@
         ${r.description ? `<p class="ai-desc">${esc(r.description)}</p>` : '<p class="ai-desc none">Pas de description.</p>'}
       </div>${thumbs ? `<div class="ai-thumbs${r.photos.length > 1 ? ' multi' : ''}">${thumbs}${r.photos.length > 1 ? `<b class="acount" aria-hidden="true">${r.photos.length} photos</b>` : ''}</div>` : ''}</div>
       <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
-      : `<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}
+      : `${r.status === 'resolved' ? '' : statusBtn(r, 'data-adm', ` data-id="${esc(r.id)}"`)}<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}
       <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div></div>`;
   };
 
   /* Statistiques : calculées dans le navigateur de l'admin à partir des signalements qu'il peut voir. */
   function renderStats() {
-    const all = reports, open = all.filter(r => r.status === 'open' && !r.hidden), done = all.filter(r => r.status === 'resolved');
+    const all = reports, open = all.filter(r => r.status !== 'resolved' && !r.hidden), prog = open.filter(r => r.status === 'progress').length, done = all.filter(r => r.status === 'resolved');
     const since = d => all.filter(r => Date.now() - new Date(r.createdAt).getTime() < d * 864e5).length;
     const lags = done.map(r => (new Date(r.updatedAt) - new Date(r.createdAt)) / 864e5).filter(x => x >= 0 && isFinite(x));
     const avg = lags.length ? (lags.reduce((a, b) => a + b, 0) / lags.length) : null;
@@ -681,7 +704,7 @@
     const streets = new Map(); open.forEach(r => { const k = r.place.toLowerCase(); streets.set(k, (streets.get(k) || 0) + 1); });
     const top = [...streets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l, n]) => [l, n, 'cat-autre']);
     const best = open.slice().sort((a, b) => (b.up - b.down) - (a.up - a.down)).slice(0, 3);
-    $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, 'ouverts')}${kpi(done.length, 'réparés')}${kpi(all.filter(r => r.hidden).length, 'masqués')}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', 'délai moyen avant réparé')}</div>
+    $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, prog ? `ouverts, dont ${prog} pris en charge` : 'ouverts')}${kpi(done.length, 'réparés')}${kpi(all.filter(r => r.hidden).length, 'masqués')}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', 'délai moyen avant réparé')}</div>
       <h4>Ouverts par type</h4>${bars(byCat, Math.max(...byCat.map(x => x[1])))}
       <h4>Ouverts par gravité</h4>${bars(bySev, Math.max(...bySev.map(x => x[1])))}
       <h4>Rues / lieux les plus touchés</h4>${top.length ? bars(top, top[0][1]) : '<span class="hint">Pas encore de données.</span>'}
@@ -690,18 +713,18 @@
   /* CSV : toutes les cellules sont entre guillemets et celles qui commencent par = + - @ sont neutralisées (injection de formules Excel). */
   const csvCell = v => { let t = String(v ?? '').replace(/\r?\n/g, ' '); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
   $('#btnPrint').addEventListener('click', () => {
-    const open = reports.filter(r => !r.hidden && r.status === 'open').sort(byPriority);
+    const open = reports.filter(r => !r.hidden && r.status !== 'resolved').sort(byPriority);
     const g = n => (severities[n] || {}).label || '';
     $('#printSheet').innerHTML = `<h1>Pithiviers · Signalements ouverts</h1><p>Liste du ${esc(new Date().toLocaleDateString('fr-FR'))} — ${open.length} signalement${open.length > 1 ? 's' : ''}</p>
       <table><thead><tr><th>Gravité</th><th>Type</th><th>Problème</th><th>Lieu</th><th>Avis</th><th>Signalé</th></tr></thead><tbody>${open.map(r =>
-      `<tr><td>${esc(g(r.severity))}</td><td>${esc(cats[r.category].label)}</td><td><b>${esc(r.title)}</b>${r.description ? '<br>' + esc(r.description) : ''}</td><td>${esc(r.place)}${r.address ? '<br>' + esc(r.address) : ''}<br><small>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</small></td><td>+${r.up} / −${r.down}</td><td>${esc(ago(r.createdAt))}</td></tr>`).join('')}</tbody></table>`;
+      `<tr><td>${esc(g(r.severity))}</td><td>${esc(cats[r.category].label)}</td><td><b>${esc(r.title)}</b>${r.status === 'progress' ? ' (pris en charge)' : ''}${r.description ? '<br>' + esc(r.description) : ''}</td><td>${esc(r.place)}${r.address ? '<br>' + esc(r.address) : ''}<br><small>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</small></td><td>+${r.up} / −${r.down}</td><td>${esc(ago(r.createdAt))}</td></tr>`).join('')}</tbody></table>`;
     document.body.classList.add('printing'); $('#dlgAdmin').close();
     setTimeout(() => { window.print(); }, 50);
   });
   addEventListener('afterprint', () => { document.body.classList.remove('printing'); $('#printSheet').innerHTML = ''; });
   $('#btnCsv').addEventListener('click', () => {
     const head = ['id', 'titre', 'type', 'gravite', 'lieu', 'adresse', 'description', 'latitude', 'longitude', 'avis_confirmes', 'avis_infirmes', 'abus', 'statut', 'masque', 'photo', 'cree_le'];
-    const rows = reports.map(r => [r.id, r.title, cats[r.category].label, severities[r.severity].label, r.place, r.address, r.description, r.lat, r.lng, r.up, r.down, r.flags, r.status === 'resolved' ? 'réparé' : 'ouvert', r.hidden ? 'oui' : 'non', r.photos.length ? `${r.photos.filter(p => p.approved).length} validée(s), ${r.photos.filter(p => !p.approved).length} en attente` : 'non', r.createdAt]);
+    const rows = reports.map(r => [r.id, r.title, cats[r.category].label, severities[r.severity].label, r.place, r.address, r.description, r.lat, r.lng, r.up, r.down, r.flags, r.status === 'resolved' ? 'réparé' : r.status === 'progress' ? 'pris en charge' : 'ouvert', r.hidden ? 'oui' : 'non', r.photos.length ? `${r.photos.filter(p => p.approved).length} validée(s), ${r.photos.filter(p => !p.approved).length} en attente` : 'non', r.createdAt]);
     const csv = '\ufeff' + [head, ...rows].map(l => l.map(csvCell).join(';')).join('\r\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a'); a.href = url; a.download = 'signalements-pithiviers.csv'; document.body.appendChild(a); a.click(); a.remove();
@@ -755,7 +778,7 @@
       } else {
         const id = a.dataset.id, act = a.dataset.adm; if (!isUuid(id)) return;
         if (act === 'delete') { if (!await ask({ title: 'Supprimer ce signalement ?', text: 'Il sera supprimé définitivement, avec ses photos. Pour seulement le cacher, utilise « Masquer ».', tone: 'danger', ok: 'Supprimer' })) return; await api.deleteReport(id); }
-        else replace(await api.updateReport(id, act === 'hide' ? { hidden: true } : act === 'unhide' ? { hidden: false } : { status: act === 'resolve' ? 'resolved' : 'open' }));
+        else replace(await api.updateReport(id, act === 'hide' ? { hidden: true } : act === 'unhide' ? { hidden: false } : { status: STATUS_OF[act] || 'open' }));
         await loadAll();
       }
       await renderAdmin();
@@ -884,5 +907,5 @@
 
   /* ========= Démarrage ========= */
   renderChips(); render(); layoutSheet();
-  api.init().finally(() => { starting = false; }).then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).catch(e => toast(e && e.message ? e.message : 'Connexion au serveur impossible.'));
+  api.init().finally(() => { starting = false; }).then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).catch(e => toast(e && e.message ? e.message : 'Connexion au serveur impossible.', 'error'));
 })();

@@ -21,10 +21,13 @@ Pith.captcha = (() => {
   async function token() {
     if (!config.TURNSTILE_SITEKEY) return undefined;
     await load();
-    const box = document.getElementById('captcha');
+    // Une fenêtre modale rend tout le reste de la page intouchable : la case à cocher doit donc être DANS la fenêtre ouverte au premier plan.
+    const box = document.getElementById('captcha'), home = document.body;
+    const front = document.elementFromPoint(innerWidth / 2, innerHeight / 2), open = document.querySelectorAll('dialog[open]');
+    ((front && front.closest('dialog[open]')) || open[open.length - 1] || home).appendChild(box);
     return new Promise((resolve, reject) => {
       let id, done = false;
-      const end = (fn, v) => { if (done) return; done = true; clearTimeout(t); try { window.turnstile.remove(id); } catch { /* déjà retiré */ } fn(v); };
+      const end = (fn, v) => { if (done) return; done = true; clearTimeout(t); try { window.turnstile.remove(id); } catch { /* déjà retiré */ } home.appendChild(box); fn(v); };
       const t = setTimeout(() => end(reject, new Error('La vérification anti-robot a expiré. Réessaie.')), 45000);
       id = window.turnstile.render(box, {
         sitekey: config.TURNSTILE_SITEKEY, appearance: 'interaction-only', language: 'fr', theme: 'light',

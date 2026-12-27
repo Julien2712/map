@@ -22,6 +22,7 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   await admin.query(sql('supabase/migrations/20261208000001_revoke_private_internal_functions.sql'));
   await admin.query(sql('supabase/migrations/20261209000000_address.sql'));
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261227000000_photo_moderation_hardening.sql'));   // relançable
+  for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261227000001_status_progress.sql'));
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
 
@@ -306,6 +307,20 @@ ligne2',48.17,2.25)`);
   await admin.query('select private.purge_resolved_reports()');
   r = await admin.query('select path from public.photo_trash where path in ($1,$2)', [g2, g3]); ok('fichier orphelin de plus de 24 h mis en file, le récent est gardé', r.rows.length === 1 && r.rows[0].path === g2, r.rows);
   r = await admin.query('select count(*)::int n from public.photo_trash t join public.report_photos p on p.path=t.path'); ok('aucune photo en service dans la file', r.rows[0].n === 0, r.rows);
+
+  // --- statut « pris en charge »
+  console.log('\n[Pris en charge]');
+  const W = await mkUser(null, true);
+  const PC = (await as('authenticated', anonJ(W), `insert into public.reports (title,category,severity,place,lat,lng) values ('Prise en charge','voirie',2,'Rue',48.2001,2.3001) returning id`)).rows[0].id;
+  const st = async () => (await admin.query('select status, resolved_by, resolved_at from public.reports where id=$1', [PC])).rows[0];
+  await as('authenticated', anonJ(W), `update public.reports set status='progress' where id='${PC}'`); ok('l\'auteur ne peut pas se mettre « pris en charge »', (await st()).status === 'open', await st());
+  await as('authenticated', anonJ(H), `update public.reports set status='progress' where id='${PC}'`); ok('un visiteur non plus', (await st()).status === 'open', await st());
+  r = await as('authenticated', userJ(ADM), `update public.reports set status='progress' where id='${PC}'`); ok('l\'admin peut', !r.err && (await st()).status === 'progress', r);
+  r = await as('anon', {}, `select * from public.nearby_reports(48.2001,2.3001,35)`); ok('toujours proposé comme doublon', r.count === 1, r);
+  await as('authenticated', anonJ(H), `insert into public.report_votes (report_id,voter,value) values ('${PC}','${H}',1)`); ok('un avis ne change pas le statut', (await st()).status === 'progress', await st());
+  await as('authenticated', userJ(ADM), `update public.reports set status='resolved' where id='${PC}'`); ok('puis réparé, avec sa date', (await st()).status === 'resolved' && (await st()).resolved_by === 'admin' && !!(await st()).resolved_at, await st());
+  await as('authenticated', userJ(ADM), `update public.reports set status='progress' where id='${PC}'`); ok('retour en charge : la suppression automatique est annulée', (await st()).resolved_at === null && (await st()).resolved_by === null, await st());
+  r = await as('authenticated', userJ(ADM), `update public.reports set status='nimporte' where id='${PC}'`); ok('statut inconnu refusé', !!r.err, r);
 
   console.log(`\n=== ${pass} réussis, ${fail} échoués ===`);
   await admin.end(); await pg.stop(); process.exit(fail ? 1 : 0);

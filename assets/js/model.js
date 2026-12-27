@@ -67,7 +67,7 @@ Pith.model = (() => {
       lat: Number(r.lat), lng: Number(r.lng),
       up: Math.max(0, num(r.up_count ?? r.up)), down: Math.max(0, num(r.down_count ?? r.down)),
       flags: Math.max(0, num(r.flag_count ?? r.flags)),
-      status: r.status === 'resolved' ? 'resolved' : 'open',
+      status: r.status === 'resolved' || r.status === 'progress' ? r.status : 'open',
       resolvedBy: r.resolved_by === 'votes' || r.resolved_by === 'admin' ? r.resolved_by : (r.resolvedBy === 'votes' || r.resolvedBy === 'admin' ? r.resolvedBy : null),
       hidden: r.hidden === true, photos: photoList(r.photos),
       resolvedAt: r.resolved_at || r.resolvedAt ? str(r.resolved_at ?? r.resolvedAt, 40) : '',

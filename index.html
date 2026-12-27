@@ -6,6 +6,19 @@
 <title>Pithiviers · Signalements</title>
 <meta name="description" content="Signale ce qui est dégradé dans l'espace public à Pithiviers (45300) : trottoirs, éclairage, propreté, mobilier. Sans compte, sur une carte OpenStreetMap.">
 
+<!-- Aperçu du lien (WhatsApp, Facebook, SMS…). Ces adresses doivent être complètes : à changer si le site change de domaine. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Pithiviers · Signalements">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:title" content="Pithiviers · Signalements">
+<meta property="og:description" content="Un trottoir cassé, un lampadaire éteint, un dépôt sauvage ? Signale-le sur la carte en 20 secondes, sans compte.">
+<meta property="og:url" content="https://julien2712.github.io/map/">
+<meta property="og:image" content="https://julien2712.github.io/map/assets/img/partage.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Logo de Pithiviers Signalements sur un plan de ville">
+<meta name="twitter:card" content="summary_large_image">
+
 <!-- Sécurité : tout vient du site lui-même (sauf les tuiles de la carte et la base de données).
      Aucun script, style ou gestionnaire d'événement « inline » n'est autorisé. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://ipimmvqrzcrenptanoks.supabase.co; font-src 'self'; connect-src 'self' https://ipimmvqrzcrenptanoks.supabase.co https://data.geopf.fr https://api-adresse.data.gouv.fr; frame-src https://challenges.cloudflare.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
@@ -22,7 +35,7 @@
 <link rel="preconnect" href="https://tile.openstreetmap.org">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=32">
+<link rel="stylesheet" href="assets/css/style.css?v=33">
 </head>
 <body>
 
@@ -74,7 +87,7 @@
 
 <div class="float banner" id="banner" role="status">
   <span>Touche la carte pour placer le problème</span>
-  <button class="btn small ghost on-dark" id="cancelPick" type="button">Annuler</button>
+  <button class="btn small" id="cancelPick" type="button">Annuler</button>
 </div>
 
 <div class="float notice" id="notice" role="region" aria-label="Information sur le stockage" hidden>
@@ -87,8 +100,24 @@
 <!-- Signaler / modifier un problème -->
 <dialog id="dlgForm" aria-labelledby="formTitle">
   <form id="form" class="dlg" autocomplete="off" novalidate>
-    <h2 id="formTitle">Signaler un problème</h2>
+    <h2 id="formTitle" tabindex="-1">Signaler un problème</h2>
     <p class="lead" id="formLead">Pas besoin de compte. Ton signalement est visible tout de suite par tout le monde.</p>
+    <div class="field">
+      <label for="fPhoto">Photos (facultatif, 4 maximum)</label>
+      <div class="photo-row">
+        <input id="fPhoto" type="file" accept="image/*" multiple class="file">
+      </div>
+      <div id="photoGrid" class="photo-grid" aria-live="polite"></div>
+      <p class="hint">Pas de visage, de plaque d'immatriculation ni de personne reconnaissable. Tes photos seront visibles par tous après un contrôle rapide par un administrateur ; elles sont réduites et leurs données cachées (GPS, appareil) sont supprimées.</p>
+    </div>
+    <div class="field">
+      <label>Position sur la carte</label>
+      <div class="pick-row">
+        <button class="btn small" id="gpsBtn" type="button">Ma position</button>
+        <button class="btn small" id="pickBtn" type="button">Choisir sur la carte</button>
+        <span class="hint" id="pickInfo">Aucune position choisie</span>
+      </div>
+    </div>
     <div class="field"><label for="fTitle">Qu'est-ce qui est dégradé ?</label><input id="fTitle" name="title" maxlength="80" placeholder="Trottoir cassé, lampadaire éteint…" required></div>
     <div class="row">
       <div class="field"><label for="fCat">Type de problème</label><select id="fCat" name="category"></select></div>
@@ -96,22 +125,6 @@
     </div>
     <div class="field"><label for="fPlace">Lieu ou repère</label><input id="fPlace" name="place" maxlength="80" placeholder="Rue de la République, devant le n°12" required></div>
     <div class="field"><label for="fDesc">Détails (facultatif)</label><textarea id="fDesc" name="description" maxlength="500" placeholder="Depuis quand ? Qu'est-ce qui est dangereux ?"></textarea></div>
-    <div class="field">
-      <label for="fPhoto">Photos (facultatif, 4 maximum)</label>
-      <div class="photo-row">
-        <input id="fPhoto" type="file" accept="image/*" multiple class="file">
-      </div>
-      <div id="photoGrid" class="photo-grid" aria-live="polite"></div>
-      <p class="hint">Pas de visage, de plaque d'immatriculation ni de personne reconnaissable. Tes photos seront visibles par tous après un contrôle rapide par un administrateur ; elles sont réduites et ses données cachées (GPS, appareil) sont supprimées.</p>
-    </div>
-    <div class="field">
-      <label>Position sur la carte</label>
-      <div class="pick-row">
-        <button class="btn small" id="pickBtn" type="button">Choisir sur la carte</button>
-        <button class="btn small" id="gpsBtn" type="button">Ma position</button>
-        <span class="hint" id="pickInfo">Aucune position choisie</span>
-      </div>
-    </div>
     <p class="hint">Ne mets ni nom de personne, ni numéro de téléphone, ni plaque d'immatriculation. Le signalement est public.</p>
     <div class="hp" aria-hidden="true"><label>Ne pas remplir<input name="website" tabindex="-1" autocomplete="off"></label></div>
     <p class="err" id="formErr" role="alert"></p>
