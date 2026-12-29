@@ -34,7 +34,9 @@ Une fois réparé :
 4. Pendant ces 24 h, tu peux le retrouver dans **Administration > Tous les signalements** (le délai restant est indiqué) et cliquer **Rouvrir** : il revient en ligne et la suppression est annulée.
 L'auteur du signalement est prévenu à sa prochaine visite sur le site.
 
-À savoir : si plusieurs visiteurs cliquent « Réparé ou faux », le site le marque tout seul comme **réparé**, avec le même délai de 24 h avant suppression.
+À savoir : si plusieurs visiteurs cliquent « Réparé ou faux », le site le marque tout seul comme **réparé**, avec le même délai de 24 h avant suppression. Il apparaît alors dans **À examiner** avec « à vérifier » : si c'est faux, clique **Rouvrir**, les avis « Réparé ou faux » repartent de zéro.
+
+Alerte d'abus sans fondement : clique **Rien d'abusif**, l'alerte est effacée et le signalement reste en ligne.
 
 ## 6. Modifier, masquer ou supprimer
 Sur la fiche d'un signalement, tu as les boutons **Modifier**, **Masquer** (invisible du public mais conservé) et **Supprimer** (définitif).

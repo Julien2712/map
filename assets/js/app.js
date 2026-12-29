@@ -66,14 +66,14 @@
   };
   const sortOptions = sel => Object.entries(SORT_LABELS).map(([k, l]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
 
+  const canSee = r => !r.hidden || isAdmin() || myIds.has(r.id);           // masqué : seulement son auteur et les admins
   function visible(ignoreSeverity = false) {
     const q = filter.q.toLowerCase();
     return reports
-      .filter(r => !r.hidden)
-      .filter(r => r.status !== 'resolved')
+      .filter(r => (filter.mine && myIds.has(r.id)) || (!r.hidden && r.status !== 'resolved'))   // « Mes signalements » montre aussi les miens réparés ou masqués
       .filter(r => !filter.cats.size || filter.cats.has(r.category))
       .filter(r => !filter.mine || myIds.has(r.id))
-      .filter(r => !q || (r.title + ' ' + r.place + ' ' + r.description).toLowerCase().includes(q))
+      .filter(r => !q || (r.title + ' ' + r.place + ' ' + (r.address || '') + ' ' + cats[r.category].label + ' ' + r.description).toLowerCase().includes(q))
       .filter(r => ignoreSeverity || !filter.sev || r.severity === filter.sev)
       .sort(SORTS[filter.sort] || byPriority);
   }
@@ -101,18 +101,18 @@
   }
 
   const purgeIn = r => { const t = r.resolvedAt ? new Date(r.resolvedAt).getTime() : NaN; return isNaN(t) ? 24 : Math.max(1, Math.ceil((t + 864e5 - Date.now()) / 36e5)); };
-  const sevTag = r => r.status === 'resolved'
+  const sevTag = r => r.hidden ? '<span class="state-tag">Masqué</span>' : r.status === 'resolved'
     ? '<span class="state-tag">Réparé</span>'
     : `<span class="sev-tag sev-${r.severity}">${esc(severities[r.severity].label)}</span>`;
 
   function renderList() {
     const list = visible(), n = list.length;
-    $('#count').textContent = `${n} signalement${n > 1 ? 's' : ''}${' ouvert' + (n > 1 ? 's' : '')}`;
+    $('#count').textContent = `${n} signalement${n > 1 ? 's' : ''}${filter.mine ? '' : ' ouvert' + (n > 1 ? 's' : '')}`;
     $('#list').innerHTML = n ? list.map(r =>
       `<button type="button" class="evt cat-${r.category}${r.status === 'resolved' ? ' resolved' : ''}" data-id="${esc(r.id)}" aria-current="${r.id === selectedId}">
         <div class="date-badge"><b>${r.up}</b><span>avis</span></div>
         <div class="evt-body"><h3>${esc(r.title)}${sevTag(r)}</h3><p>${r.status === 'progress' ? '<b class="prog">Pris en charge</b> · ' : ''}${esc(r.place)} · ${esc(ago(r.createdAt))}</p></div></button>`).join('')
-      : '<div class="empty">Aucun signalement ne correspond.<br>Un problème près de chez toi ? Signale-le !</div>';
+      : `<div class="empty">${filter.mine && !myIds.size ? 'Tu n’as pas encore de signalement sur cet appareil.' : 'Aucun signalement ne correspond.'}<br>Un problème près de chez toi ? Signale-le !</div>`;
   }
 
   /* Regroupement des pastilles proches quand on est dézoomé (grille de 46 px) ; la fiche ouverte reste toujours visible. */
@@ -120,6 +120,7 @@
   function renderMarkers() {
     layer.clearLayers();
     const list = visible(), z = map.getZoom(), cells = new Map(), single = [];
+    const open = reports.find(r => r.id === selectedId && canSee(r)); if (open && !list.includes(open)) list.push(open);   // fiche ouverte : son point est toujours sur la carte
     list.forEach(r => {
       if (z >= 17 || r.id === selectedId) return single.push(r);
       const p = map.project([r.lat, r.lng], z), k = Math.floor(p.x / 46) + ':' + Math.floor(p.y / 46);
@@ -146,7 +147,7 @@
     if (!r.photos.length) return '';
     const pending = r.photos.filter(p => !p.approved).length;
     return `<div class="gallery n${r.photos.length}">${r.photos.map((p, i) => `<div class="photo-wrap"><img class="photo" src="${esc(p.url)}" alt="Photo ${i + 1} sur ${r.photos.length} du problème signalé" loading="lazy" referrerpolicy="no-referrer">${p.approved ? '' : '<span class="photo-pending">En attente</span>'}</div>`).join('')}</div>`
-      + (pending ? `<p class="hint">${pending > 1 ? pending + ' photos en attente' : '1 photo en attente'} de validation (visible${pending > 1 ? 's' : ''} par toi seulement).</p>` : '');
+      + (pending ? `<p class="hint">${pending > 1 ? pending + ' photos en attente' : '1 photo en attente'} de validation (pas encore visible${pending > 1 ? 's' : ''} par le public).</p>` : '');
   };
   /* Statuts : ouvert → pris en charge → réparé (administrateur seulement, vérifié par la base). */
   const STATUS_OF = { resolve: 'resolved', progress: 'progress', reopen: 'open' };
@@ -154,13 +155,14 @@
     ? `<button class="btn small" type="button" ${attr}="reopen"${extra}>Remettre ouvert</button>`
     : `<button class="btn small" type="button" ${attr}="progress"${extra}>Prendre en charge</button>`;
   function renderCard() {
-    const r = reports.find(x => x.id === selectedId && !x.hidden);
+    const r = reports.find(x => x.id === selectedId && canSee(x));
     const card = $('#card');
     document.body.classList.toggle('has-card', !!r);
     if (!r) { card.innerHTML = ''; return; }
     const c = cats[r.category], conf = model.confidence(r), mine = myIds.has(r.id), v = myVotes.get(r.id) || 0;
     card.className = `float card cat-${r.category}`;
-    const state = r.status === 'resolved'
+    const state = r.hidden ? `<p class="banner-state"><b>Masqué.</b> ${isAdmin() ? 'Seuls son auteur et les administrateurs le voient.' : 'Il est en cours d’examen par un administrateur ; les autres ne le voient plus.'}</p>`
+      : r.status === 'resolved'
       ? `<p class="banner-state">${r.resolvedBy === 'admin' ? 'Marqué comme réparé par l’administration.' : 'Probablement réparé : plusieurs personnes disent que ce n’est plus le cas.'} Il sera supprimé automatiquement dans ${purgeIn(r)} h.</p>`
       : r.status === 'progress' ? '<p class="banner-state prog"><b>Pris en charge.</b> L’administration du site s’en occupe ; il reste affiché jusqu’à la réparation.</p>' : '';
     card.innerHTML = `<div class="card-band"></div><div class="card-inner">
@@ -174,26 +176,26 @@
       ${state}
       ${gallery(r)}
       <div class="trust">
-        <div class="trust-head"><span>Indice de confiance</span><b>${esc(r.status === 'resolved' ? 'Réparé ?' : conf.label)}</b></div>
+        <div class="trust-head"><span>Indice de confiance</span><b>${esc(r.status === 'resolved' ? (r.resolvedBy === 'admin' ? 'Réparé' : 'Réparé ?') : conf.label)}</b></div>
         <div class="meter l${conf.level}${r.status === 'resolved' ? ' resolved' : ''}"><i class="on"></i><i${conf.level >= 2 ? ' class="on"' : ''}></i><i${conf.level >= 3 ? ' class="on"' : ''}></i></div>
       </div>
-      <div class="votes">
+      ${r.hidden ? '' : `<div class="votes">
         <button class="vote up" type="button" data-act="up" aria-pressed="${v === 1}">${ico.up}<span>Toujours dégradé</span><b>${r.up}</b></button>
         <button class="vote down" type="button" data-act="down" aria-pressed="${v === -1}">${ico.down}<span>Réparé ou faux</span><b>${r.down}</b></button>
-      </div>
+      </div>`}
       ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}
       <div class="card-actions">
         <div class="act-group">
           <a class="btn small primary" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/directions?to=${r.lat.toFixed(5)}%2C${r.lng.toFixed(5)}">Itinéraire</a>
-          <button class="btn small" type="button" data-act="share">Partager</button>
+          ${r.hidden ? '' : '<button class="btn small" type="button" data-act="share">Partager</button>'}
         </div>
         ${mine || isAdmin() ? `<div class="act-label">${isAdmin() ? 'Administration' : 'Mon signalement'}</div>
         <div class="act-group">
           <button class="btn small" type="button" data-act="edit">Modifier</button>
-          ${isAdmin() ? `${r.status === 'resolved' ? '' : statusBtn(r, 'data-act')}<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : 'Marquer réparé'}</button><button class="btn small" type="button" data-act="hide">Masquer</button>` : ''}
+          ${isAdmin() && r.hidden ? '<button class="btn small" type="button" data-act="unhide">Réafficher</button>' : isAdmin() ? `${r.status === 'resolved' ? '' : statusBtn(r, 'data-act')}<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : 'Marquer réparé'}</button><button class="btn small" type="button" data-act="hide">Masquer</button>` : ''}
           <button class="btn small danger" type="button" data-act="delete">Supprimer</button>
         </div>` : ''}
-        ${!mine ? `<button class="act-flag" type="button" data-act="flag"${myFlags.has(r.id) ? ' disabled' : ''}>${myFlags.has(r.id) ? '⚑ Abus signalé' : '⚑ Signaler un abus'}</button>` : ''}
+        ${!mine && !r.hidden ? `<button class="act-flag" type="button" data-act="flag"${myFlags.has(r.id) ? ' disabled' : ''}>${myFlags.has(r.id) ? '⚑ Abus signalé' : '⚑ Signaler un abus'}</button>` : ''}
       </div></div>`;
   }
 
@@ -203,13 +205,16 @@
     try { history.replaceState(null, '', id ? '#r=' + encodeURIComponent(id) : location.pathname + location.search); } catch { /* file:// */ }
   }
   /* Centre un point dans la partie de la carte réellement visible : entre la liste et la fiche sur PC, au-dessus de la fiche (ou de la liste) sur téléphone. */
-  function flyToVisible(ll, zoom) {
+  function clearArea() {
     const box = map.getContainer().getBoundingClientRect(), rect = s => { const e = $(s), r = e && e.getBoundingClientRect(); return r && r.width && r.height ? r : null; };
     const card = rect('#card'), panel = rect('.panel'), bar = rect('.topbar');
     let left = box.left, right = box.right, bottom = box.bottom;
     if (matchMedia('(max-width:760px)').matches) bottom = (card || panel || box).top || box.bottom;
     else { if (panel) left = panel.right; if (card) right = card.left; }
-    const top = bar ? bar.bottom : box.top;
+    return { box, left, right, bottom, top: bar ? bar.bottom : box.top };
+  }
+  function flyToVisible(ll, zoom) {
+    const { box, left, right, top, bottom } = clearArea();
     if (right - left < 80 || bottom - top < 80) return map.flyTo(ll, zoom, { duration: .6 });
     const shift = L.point((box.left + box.right - left - right) / 2, (box.top + box.bottom - top - bottom) / 2 - 16);   // 16 px : la pointe du repère est sous son dessin
     map.flyTo(map.unproject(map.project(ll, zoom).add(shift), zoom), zoom, { duration: .6 });
@@ -218,7 +223,10 @@
     selectedId = id; setHash(id);
     const r = reports.find(x => x.id === id);
     render();
-    if (r && fly) flyToVisible([r.lat, r.lng], Math.max(map.getZoom(), 17));
+    if (!r) return;
+    if (fly) return flyToVisible([r.lat, r.lng], Math.max(map.getZoom(), 17));
+    const a = clearArea(), p = map.latLngToContainerPoint([r.lat, r.lng]), x = p.x + a.box.left, y = p.y + a.box.top;   // point touché mais caché par sa fiche : on le dégage, sans changer le zoom
+    if (x < a.left + 20 || x > a.right - 20 || y < a.top + 50 || y > a.bottom - 6) flyToVisible([r.lat, r.lng], map.getZoom());
   }
   const deselect = () => { selectedId = null; setHash(null); render(); };
   const replace = r => { if (!r) return; const i = reports.findIndex(x => x.id === r.id); i >= 0 ? reports[i] = r : reports.unshift(r); };
@@ -239,8 +247,9 @@
     return true;
   }
   function notifyRepaired() {
-    notifyStatus('progress', 'pith_seen_progress', 'est pris en charge', 'sont pris en charge');
-    notifyStatus('resolved', 'pith_seen_resolved', 'est marqué comme réparé', 'sont marqués comme réparés');
+    const shown = notifyStatus('progress', 'pith_seen_progress', 'est pris en charge', 'sont pris en charge');
+    const done = () => notifyStatus('resolved', 'pith_seen_resolved', 'est marqué comme réparé', 'sont marqués comme réparés');
+    shown ? setTimeout(done, 5000) : done();                               // l'une après l'autre, pour que les deux soient lues
   }
 
   /* Si plusieurs chargements se chevauchent, seul le dernier lancé compte (un ancien résultat n'écrase jamais un plus récent). */
@@ -300,7 +309,7 @@
       if (act === 'up' || act === 'down') {
         const want = act === 'up' ? 1 : -1, cur = myVotes.get(r.id) || 0, next = cur === want ? 0 : want;
         replace(await api.vote(r.id, next)); next ? myVotes.set(r.id, next) : myVotes.delete(r.id);
-        if (act === 'up' && next === 1) toast('Merci, ton avis renforce ce signalement.');
+        if (next) toast(next === 1 ? 'Merci, ton avis renforce ce signalement.' : 'Merci, ton avis « Réparé ou faux » est pris en compte.');
       } else if (act === 'flag') {
         if (!await ask({ title: 'Signaler ce contenu ?', text: 'Hors sujet, insultes, données personnelles… Un administrateur l’examinera.', tone: 'warn', ok: 'Signaler' })) return;
         const after = await api.flag(r.id); myFlags.add(r.id);
@@ -312,22 +321,24 @@
         await api.deleteReport(r.id); reports = reports.filter(x => x.id !== r.id); selectedId = null; setHash(null); toast('Signalement supprimé.');
       } else if (['resolve', 'progress', 'reopen'].includes(act)) {
         replace(await api.updateReport(r.id, { status: STATUS_OF[act] }));
-        if (act === 'progress') toast('Marqué « pris en charge » : tout le monde le voit.');
+        toast({ progress: 'Marqué « pris en charge » : tout le monde le voit.', resolve: 'Marqué réparé. Il sera supprimé dans 24 h, tu peux le rouvrir d’ici là.', reopen: 'Signalement remis ouvert.' }[act]);
       } else if (act === 'hide') {
-        replace(await api.updateReport(r.id, { hidden: true })); selectedId = null; setHash(null); toast('Signalement masqué.');
+        replace(await api.updateReport(r.id, { hidden: true })); selectedId = null; setHash(null); toast('Signalement masqué. Tu le retrouves dans Administration, « À examiner ».');
+      } else if (act === 'unhide') {
+        replace(await api.updateReport(r.id, { hidden: false })); toast('Signalement de nouveau visible par tous.');
       }
       render();
     });
   });
 
   /* ========= Géolocalisation (uniquement sur clic, jamais envoyée au serveur) ========= */
-  function locate(done) {
-    if (!navigator.geolocation) return toast('La localisation n’est pas disponible sur cet appareil.', 'error');
+  function locate(done, end = () => {}) {
+    if (!navigator.geolocation) return end(toast('La localisation n’est pas disponible sur cet appareil.', 'error'));
     navigator.geolocation.getCurrentPosition(p => {
-      const ll = L.latLng(p.coords.latitude, p.coords.longitude);
+      end(); const ll = L.latLng(p.coords.latitude, p.coords.longitude);
       if (!config.BOUNDS.contains(ll)) return toast('Tu n’es pas à Pithiviers : place le point à la main sur la carte.', 'info');
       done(ll);
-    }, () => toast('Localisation refusée ou indisponible.', 'error'), { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
+    }, () => { end(); toast('Localisation refusée ou indisponible.', 'error'); }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
   }
   $('#btnLocate').addEventListener('click', () => locate(ll => {
     meLayer.clearLayers();
@@ -396,7 +407,10 @@
   $('#pickBtn').addEventListener('click', startPick);
   $('#dlgForm').addEventListener('close', () => { if (!picking) { pickedLatLng = null; showPicked(); } });   // fermé sans envoyer : on retire le repère
   $('#cancelPick').addEventListener('click', endPick);
-  $('#gpsBtn').addEventListener('click', () => locate(ll => { pickedLatLng = ll; showPicked(); map.setView(ll, 18); }));
+  $('#gpsBtn').addEventListener('click', () => {
+    const b = $('#gpsBtn'); b.disabled = true; b.textContent = 'Recherche…';     // le GPS peut prendre quelques secondes
+    locate(ll => { if (!$('#dlgForm').open) return; pickedLatLng = ll; showPicked(); map.setView(ll, 18); }, () => { b.disabled = false; b.textContent = 'Ma position'; });
+  });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && picking) endPick(); });
 
   /* ========= Formulaire : signaler / modifier ========= */
@@ -435,7 +449,7 @@
   $('#fPhoto').addEventListener('change', async ev => {
     const files = [...(ev.target.files || [])]; ev.target.value = ''; if (!files.length) return;
     const room = MAX_PHOTOS - keptPhotos.length - newPhotos.length;
-    photoBusy = true; $('#formErr').textContent = files.length > room ? `Quatre photos au maximum : seules ${room} ont été gardées.` : '';
+    photoBusy = true; $('#formErr').textContent = files.length > room ? `Quatre photos au maximum : ${room > 1 ? `seules ${room} ont été gardées` : 'une seule a été gardée'}.` : '';
     try {
       for (const f of files.slice(0, Math.max(0, room))) { const blob = await utils.compressImage(f); newPhotos.push({ blob, url: URL.createObjectURL(blob) }); }
     } catch (e) { $('#formErr').textContent = e.message; }
@@ -447,6 +461,7 @@
     const removed = wasEdit ? (reports.find(x => x.id === editingId)?.photos || []).filter(p => !keptPhotos.some(k => k.id === p.id)).map(p => p.id) : [];
     let r = wasEdit ? await api.updateReport(editingId, data) : await api.createReport(data);
     replace(r); if (!wasEdit) { myIds.add(r.id); myVotes.set(r.id, 1); }
+    if (!wasEdit && !visible().some(x => x.id === r.id)) { filter.cats.clear(); filter.sev = null; filter.q = ''; $('#search').value = ''; renderChips(); }   // un filtre cacherait le nouveau signalement
     closeAll();
     let msg = wasEdit ? 'Modifications enregistrées.' : 'Merci ! Ton signalement est en ligne.', failed = 0;
     for (const id of removed) { try { r = await api.removePhoto(r.id, id); replace(r); } catch { failed++; } }   // les photos sont traitées après : un échec ne perd pas le signalement
@@ -679,15 +694,15 @@
   const repRow = r => {
     const c = cats[r.category];
     const thumbs = r.photos.map(ph => ph.url ? `<span class="athumb${ph.approved ? '' : ' pend'}" title="${ph.approved ? 'Photo validée' : 'Photo en attente de validation'}"><img class="photo" src="${esc(ph.url)}" alt="Photo de « ${esc(r.title)} »" referrerpolicy="no-referrer" loading="lazy">${ph.approved ? '' : '<i>en attente</i>'}</span>` : '').join('');
-    const state = [r.status === 'progress' ? '<span class="state-tag prog">Pris en charge</span>' : '', r.hidden ? '<span class="state-tag">Masqué</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''} d’abus</span>` : ''].join('');
+    const state = [r.status === 'progress' ? '<span class="state-tag prog">Pris en charge</span>' : '', r.hidden ? '<span class="state-tag">Masqué</span>' : '', r.status === 'resolved' && r.resolvedBy === 'votes' ? '<span class="state-tag warn">Réparé d’après les votes : à vérifier</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''} d’abus</span>` : ''].join('');
     return `<div class="admin-item cat-${esc(r.category)}"><div class="ai-top"><div class="ai-main">
-        <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag(r)}${state}</div>
+        <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag({ ...r, hidden: false })}${state}</div>
         <b class="ai-title">${esc(r.title)}</b>
         <span class="meta2">📍 ${esc(r.place)}${r.address && r.address.toLowerCase() !== r.place.toLowerCase() ? ' — ' + esc(r.address) : ''} · ${esc(ago(r.createdAt))} · ${Number(r.up)} 👍 ${Number(r.down)} 👎${r.status === 'resolved' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}</span>
         ${r.description ? `<p class="ai-desc">${esc(r.description)}</p>` : '<p class="ai-desc none">Pas de description.</p>'}
       </div>${thumbs ? `<div class="ai-thumbs${r.photos.length > 1 ? ' multi' : ''}">${thumbs}${r.photos.length > 1 ? `<b class="acount" aria-hidden="true">${r.photos.length} photos</b>` : ''}</div>` : ''}</div>
       <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
-      : `${r.status === 'resolved' ? '' : statusBtn(r, 'data-adm', ` data-id="${esc(r.id)}"`)}<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}
+      : `${r.status === 'resolved' ? '' : statusBtn(r, 'data-adm', ` data-id="${esc(r.id)}"`)}<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>${r.flags ? `<button class="btn small" type="button" data-adm="clear" data-id="${esc(r.id)}">Rien d’abusif</button>` : ''}`}
       <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div></div>`;
   };
 
@@ -695,7 +710,7 @@
   function renderStats() {
     const all = reports, open = all.filter(r => r.status !== 'resolved' && !r.hidden), prog = open.filter(r => r.status === 'progress').length, done = all.filter(r => r.status === 'resolved');
     const since = d => all.filter(r => Date.now() - new Date(r.createdAt).getTime() < d * 864e5).length;
-    const lags = done.map(r => (new Date(r.updatedAt) - new Date(r.createdAt)) / 864e5).filter(x => x >= 0 && isFinite(x));
+    const lags = done.map(r => (new Date(r.resolvedAt || r.updatedAt) - new Date(r.createdAt)) / 864e5).filter(x => x >= 0 && isFinite(x));
     const avg = lags.length ? (lags.reduce((a, b) => a + b, 0) / lags.length) : null;
     const kpi = (n, l) => `<div class="kpi"><b>${esc(n)}</b><span>${esc(l)}</span></div>`;
     const bars = (rows, max, cls) => rows.map(([l, n, c]) => `<div class="bar-row"><span>${esc(l)}</span><progress class="bar ${esc(c || cls || '')}" max="${Math.max(1, max)}" value="${n}"></progress><b>${n}</b></div>`).join('');
@@ -704,7 +719,7 @@
     const streets = new Map(); open.forEach(r => { const k = r.place.toLowerCase(); streets.set(k, (streets.get(k) || 0) + 1); });
     const top = [...streets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l, n]) => [l, n, 'cat-autre']);
     const best = open.slice().sort((a, b) => (b.up - b.down) - (a.up - a.down)).slice(0, 3);
-    $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, prog ? `ouverts, dont ${prog} pris en charge` : 'ouverts')}${kpi(done.length, 'réparés')}${kpi(all.filter(r => r.hidden).length, 'masqués')}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', 'délai moyen avant réparé')}</div>
+    $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, prog ? `ouverts, dont ${prog} pris en charge` : 'ouverts')}${kpi(done.length, 'réparés (dernières 24 h)')}${kpi(all.filter(r => r.hidden).length, 'masqués')}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', 'délai moyen avant réparé')}</div>
       <h4>Ouverts par type</h4>${bars(byCat, Math.max(...byCat.map(x => x[1])))}
       <h4>Ouverts par gravité</h4>${bars(bySev, Math.max(...bySev.map(x => x[1])))}
       <h4>Rues / lieux les plus touchés</h4>${top.length ? bars(top, top[0][1]) : '<span class="hint">Pas encore de données.</span>'}
@@ -739,9 +754,9 @@
       <div><b>${esc(r.title)}</b><span class="meta2">${esc(r.place)} · ${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}</span></div>
       <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button><button class="btn small primary" type="button" data-ph="ok" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Valider</button><button class="btn small danger" type="button" data-ph="no" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Refuser</button></div></div>`).join('')
       : '<span class="hint">Aucune photo en attente.</span>';
-    const flagged = reports.filter(r => r.hidden || r.flags > 0);
+    const flagged = reports.filter(r => r.hidden || r.flags > 0 || (r.status === 'resolved' && r.resolvedBy === 'votes'));
     $('#admFlagCount').textContent = flagged.length ? `(${flagged.length})` : '';
-    $('#adminFlagged').innerHTML = flagged.length ? flagged.map(repRow).join('') : '<span class="hint">Rien à examiner : aucune alerte d’abus pour le moment.</span>';
+    $('#adminFlagged').innerHTML = flagged.length ? flagged.map(repRow).join('') : '<span class="hint">Rien à examiner pour le moment.</span>';
     const all = reports.filter(r => !flagged.includes(r)).sort(SORTS[admSort] || newest).slice(0, 100);
     $('#adminAll').innerHTML = all.length ? all.map(repRow).join('') : `<span class="hint">${flagged.length ? 'Aucun autre signalement : tous sont déjà dans « À examiner » ci-dessus.' : 'Aucun signalement.'}</span>`;
     try {
@@ -778,6 +793,9 @@
       } else {
         const id = a.dataset.id, act = a.dataset.adm; if (!isUuid(id)) return;
         if (act === 'delete') { if (!await ask({ title: 'Supprimer ce signalement ?', text: 'Il sera supprimé définitivement, avec ses photos. Pour seulement le cacher, utilise « Masquer ».', tone: 'danger', ok: 'Supprimer' })) return; await api.deleteReport(id); }
+        else if (act === 'clear') {                                      // alerte sans fondement : la base remet le compteur à zéro au réaffichage
+          await api.updateReport(id, { hidden: true }); replace(await api.updateReport(id, { hidden: false })); toast('Alertes effacées, le signalement reste en ligne.');
+        }
         else replace(await api.updateReport(id, act === 'hide' ? { hidden: true } : act === 'unhide' ? { hidden: false } : { status: STATUS_OF[act] || 'open' }));
         await loadAll();
       }
@@ -786,12 +804,21 @@
   });
   $('#dlgAdmin').addEventListener('change', ev => {
     const s = ev.target.closest('[data-role]'); if (!s || !isUuid(s.dataset.role)) return;
-    guarded(async () => { await api.adminSetRole(s.dataset.role, s.value === 'admin' ? 'admin' : 'user'); toast('Rôle mis à jour.'); await renderAdmin(); });
+    guarded(async () => {
+      const up = s.value === 'admin';
+      try {
+        if (await ask({ title: up ? 'Donner tous les droits à ce compte ?' : 'Retirer les droits d’administrateur ?', text: up ? 'Il pourra tout voir, modifier et supprimer, et gérer les autres comptes.' : 'Il redeviendra un utilisateur normal.', tone: 'warn', ok: up ? 'Nommer administrateur' : 'Retirer les droits' })) {
+          await api.adminSetRole(s.dataset.role, up ? 'admin' : 'user'); toast('Rôle mis à jour.');
+        }
+      } finally { await renderAdmin(); }                                  // annulé ou refusé : la liste réaffiche le vrai rôle
+    });
   });
 
   /* ========= Divers ========= */
   document.querySelectorAll('dialog').forEach(d => {
-    d.addEventListener('click', ev => { if (ev.target === d || ev.target.closest('[data-close]')) d.close(); });
+    // Clic à côté = fermer, sauf dans les fenêtres où on écrit (un doigt qui glisse ferait tout perdre).
+    const typing = ['dlgForm', 'dlgAccount'].includes(d.id);
+    d.addEventListener('click', ev => { if ((ev.target === d && !typing) || ev.target.closest('[data-close]')) d.close(); });
   });
 
   /* ========= Photo en grand au clic (avec flèches s'il y a plusieurs photos) ========= */
@@ -849,12 +876,12 @@
   /* ========= Aide en 3 écrans (au premier lancement, puis via le bouton « ? ») ========= */
   const meter = l => `<div class="meter l${l}"><i class="on"></i><i${l >= 2 ? ' class="on"' : ''}></i><i${l >= 3 ? ' class="on"' : ''}></i></div>`;
   const HELP = [
-    { t: 'Signale en 20 secondes', html: `<div class="help-art steps3"><div><b>1</b><span>Place le point sur la carte</span></div><div><b>2</b><span>Dis ce qui est dégradé</span></div><div><b>3</b><span>Envoie, c’est en ligne</span></div></div>
+    { t: 'Signale en 20 secondes', html: `<div class="help-art steps3"><div><b>1</b><span>Ajoute une photo et le lieu</span></div><div><b>2</b><span>Dis ce qui est dégradé</span></div><div><b>3</b><span>Envoie, c’est en ligne</span></div></div>
       <p>Pas besoin de compte, pas d’attente : ton signalement est visible tout de suite par tout le monde. Tu peux ajouter jusqu’à 4 photos : elles apparaissent après un contrôle rapide par un administrateur.</p>` },
     { t: 'Deux pouces pour confirmer', html: `<div class="help-art"><div class="votes demo"><span class="vote up" aria-hidden="true">${ico.up}<span>Toujours dégradé</span></span><span class="vote down" aria-hidden="true">${ico.down}<span>Réparé ou faux</span></span></div></div>
       <p><b>Toujours dégradé</b> : tu as vu le problème, il est encore là.<br><b>Réparé ou faux</b> : c’est réglé, ou le signalement est une erreur.</p><p>Un seul avis par personne, que tu peux changer à tout moment. Si quelqu’un a déjà signalé le même problème, confirme-le au lieu d’en créer un deuxième.</p>` },
     { t: 'L’indice de confiance', html: `<div class="help-art trusts"><div>${meter(1)}<span>À confirmer</span></div><div>${meter(2)}<span>Confirmé</span></div><div>${meter(3)}<span>Très fiable</span></div></div>
-      <p>La jauge se remplit quand les 👍 dépassent les 👎. Quand les 👎 l’emportent nettement, le signalement passe automatiquement en « réparé ».</p><p>Un contenu abusif signalé par plusieurs personnes est masqué.</p>` }
+      <p>La jauge se remplit quand les 👍 dépassent les 👎. Quand les 👎 l’emportent nettement, le signalement passe automatiquement en « réparé », puis il est supprimé 24 h plus tard.</p><p>Un contenu abusif signalé par plusieurs personnes est masqué.</p>` }
   ];
   let helpIdx = 0;
   function paintHelp() {
@@ -872,7 +899,8 @@
   const NOTICE = 'pith_notice_v1', HELP_SEEN = 'pith_help_v1';
   const showNotice = () => { if (!utils.safeGet(localStorage, NOTICE)) $('#notice').hidden = false; };
   $('#noticeOk').addEventListener('click', () => { utils.safeSet(localStorage, NOTICE, '1'); $('#notice').hidden = true; });
-  $('#dlgHelp').addEventListener('close', () => { utils.safeSet(localStorage, HELP_SEEN, '1'); showNotice(); });
+  $('#dlgHelp').addEventListener('close', () => { utils.safeSet(localStorage, HELP_SEEN, '1'); showNotice(); if (verifyLater) { verifyLater = false; showVerify(); } });
+  let verifyLater = false;                                               // résultat d'un lien reçu par e-mail, à montrer après l'aide
   if (!utils.safeGet(localStorage, HELP_SEEN)) openHelp(); else showNotice();
 
   /* Installation sur l'écran d'accueil (PWA) */
@@ -881,7 +909,8 @@
   function openFromHash() {
     const m = /^#r=(.+)$/.exec(location.hash); if (!m) return;
     let id; try { id = decodeURIComponent(m[1]); } catch { return; }
-    if (isUuid(id) && reports.some(r => r.id === id && !r.hidden)) select(id);
+    if (isUuid(id) && reports.some(r => r.id === id && canSee(r))) return select(id);
+    setHash(null); toast('Ce signalement n’est plus en ligne : il a été réparé ou supprimé.', 'info');
   }
   addEventListener('hashchange', openFromHash);
 
@@ -891,17 +920,20 @@
     return { confirmed: q.get('confirmed') || '', recovery: q.get('type') === 'recovery', error: q.get('error_code') || h.get('error_code') || q.get('error') || h.get('error') || '' };
   })();
   function showVerify() {
-    if (!back.error && !back.confirmed) return;
-    const ok = !back.error;
+    const lost = back.recovery && !back.error && (!user.id || user.anonymous);   // lien « mot de passe oublié » ouvert dans un autre navigateur que la demande
+    if (!back.error && !back.confirmed && !lost) return;
+    if ($('#dlgHelp').open) { verifyLater = true; return; }
+    const ok = !back.error && !lost;
     $('#verIco').className = 'verify-ico ' + (ok ? 'ok' : 'ko'); $('#verIco').textContent = ok ? '✓' : '!';
     const change = back.confirmed === 'change';
-    $('#verTitle').textContent = !ok ? 'Lien invalide ou expiré' : (change ? 'Confirmation enregistrée' : 'Adresse e-mail confirmée');
-    $('#verText').textContent = ok && change
+    $('#verTitle').textContent = lost ? 'Ouvre ce lien dans le bon navigateur' : !ok ? 'Lien invalide ou expiré' : (change ? 'Confirmation enregistrée' : 'Adresse e-mail confirmée');
+    $('#verText').textContent = lost ? 'Pour ta sécurité, le lien ne marche que dans le navigateur où tu as demandé le nouveau mot de passe. Copie le lien de l’e-mail et colle-le dans ce navigateur, ou refais la demande ici.'
+      : ok && change
       ? 'Merci ! Si tu as aussi reçu un e-mail sur ton ancienne adresse, clique sur son lien pour finaliser le changement.'
       : ok
       ? (user.id && !user.anonymous ? `Merci ! Ton compte (${user.email || ''}) est actif et tu es connecté. Tes signalements et tes avis sont conservés.` : 'Merci ! Ton compte est actif. Connecte-toi avec ton e-mail et ton mot de passe.')
       : 'Ce lien a expiré ou a déjà été utilisé. Si ton compte existe déjà, connecte-toi ; sinon, recrée-le depuis le bouton compte.';
-    if (!$('#dlgHelp').open) $('#dlgVerify').showModal();
+    $('#dlgVerify').showModal();
   }
   const cleanUrl = () => { if (back.confirmed || back.recovery || back.error || /[?&]code=/.test(location.search)) { try { history.replaceState(null, '', location.pathname); } catch { /* file:// */ } } };
 

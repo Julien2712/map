@@ -23,6 +23,8 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   await admin.query(sql('supabase/migrations/20261209000000_address.sql'));
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261227000000_photo_moderation_hardening.sql'));   // relançable
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261227000001_status_progress.sql'));
+  for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261229000000_logic_fixes.sql'));
+  await admin.query(sql('supabase/A-LANCER.sql'));                                   // le fichier unique se relance sans erreur
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
 
@@ -321,6 +323,27 @@ ligne2',48.17,2.25)`);
   await as('authenticated', userJ(ADM), `update public.reports set status='resolved' where id='${PC}'`); ok('puis réparé, avec sa date', (await st()).status === 'resolved' && (await st()).resolved_by === 'admin' && !!(await st()).resolved_at, await st());
   await as('authenticated', userJ(ADM), `update public.reports set status='progress' where id='${PC}'`); ok('retour en charge : la suppression automatique est annulée', (await st()).resolved_at === null && (await st()).resolved_by === null, await st());
   r = await as('authenticated', userJ(ADM), `update public.reports set status='nimporte' where id='${PC}'`); ok('statut inconnu refusé', !!r.err, r);
+
+  // --- logique : réouverture et inactivité
+  console.log('\n[Réouverture et inactivité]');
+  const O = await mkUser(null, true), V = []; for (let i = 0; i < 5; i++) V.push(await mkUser(null, true));
+  const RO = (await as('authenticated', anonJ(O), `insert into public.reports (title,category,severity,place,lat,lng) values ('Réouverture','voirie',2,'Rue',48.1501,2.2101) returning id`)).rows[0].id;
+  const rs = async () => (await admin.query('select status, resolved_by, resolved_at, up_count, down_count from public.reports where id=$1', [RO])).rows[0];
+  for (const v of V.slice(0, 4)) await as('authenticated', anonJ(v), `insert into public.report_votes (report_id,voter,value) values ('${RO}','${v}',-1)`);
+  ok('4 « réparé » contre 1 : fermé par les votes', (await rs()).status === 'resolved' && (await rs()).resolved_by === 'votes', await rs());
+  await as('authenticated', userJ(ADM), `update public.reports set status='open' where id='${RO}'`);
+  ok('rouvert par l\'admin : les « réparé » repartent de zéro', (await rs()).status === 'open' && (await rs()).down_count === 0 && (await rs()).up_count === 1 && (await rs()).resolved_at === null, await rs());
+  await as('authenticated', anonJ(V[4]), `insert into public.report_votes (report_id,voter,value) values ('${RO}','${V[4]}',-1)`);
+  ok('le vote suivant ne le referme pas', (await rs()).status === 'open', await rs());
+  for (const v of V.slice(0, 4)) await as('authenticated', anonJ(v), `insert into public.report_votes (report_id,voter,value) values ('${RO}','${v}',-1)`);
+  ok('les votes peuvent le refermer plus tard', (await rs()).status === 'resolved', await rs());
+  await as('authenticated', anonJ(V[0]), `delete from public.report_votes where report_id='${RO}' and voter='${V[0]}'`); await as('authenticated', anonJ(V[1]), `update public.report_votes set value=1 where report_id='${RO}' and voter='${V[1]}'`);
+  ok('réouverture par les votes : les autres avis sont gardés', (await rs()).status === 'open' && (await rs()).down_count === 3, await rs());
+  const act1 = await mkUser(null, true), act2 = await mkUser(null, true);
+  await admin.query("update auth.users set last_sign_in_at = now() - interval '40 days', created_at = now() - interval '40 days' where id in ($1,$2)", [act1, act2]);
+  await admin.query("insert into auth.sessions (user_id, refreshed_at) values ($1, (now() at time zone 'utc') - interval '2 days'), ($2, (now() at time zone 'utc') - interval '35 days')", [act1, act2]);
+  await admin.query('select private.purge_inactive_accounts()');
+  r = await admin.query('select id from auth.users where id in ($1,$2)', [act1, act2]); ok('visiteur revenu récemment gardé, visiteur parti supprimé', r.rows.length === 1 && r.rows[0].id === act1, r.rows);
 
   console.log(`\n=== ${pass} réussis, ${fail} échoués ===`);
   await admin.end(); await pg.stop(); process.exit(fail ? 1 : 0);
