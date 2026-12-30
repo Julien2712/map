@@ -24,6 +24,7 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261227000000_photo_moderation_hardening.sql'));   // relançable
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261227000001_status_progress.sql'));
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261229000000_logic_fixes.sql'));
+  for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261230000000_batiments_projets.sql'));
   await admin.query(sql('supabase/A-LANCER.sql'));                                   // le fichier unique se relance sans erreur
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
@@ -227,7 +228,7 @@ ligne2',48.17,2.25)`);
 
   // --- durcissement : fonctions de déclencheur non appelables par les clients
   r = await admin.query(`select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and has_function_privilege('anon', p.oid, 'execute') order by 1`);
-  ok('anon : seule nearby_reports est exécutable', r.rows.length === 1 && r.rows[0].proname === 'nearby_reports', r.rows);
+  ok('anon : seules les deux recherches de doublons sont exécutables', r.rows.length === 2 && r.rows.every(f => ['nearby_reports', 'nearby_in'].includes(f.proname)), r.rows);
   r = await admin.query(`select count(*)::int n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.prorettype='trigger'::regtype and has_function_privilege('authenticated', p.oid, 'execute')`);
   ok('authenticated : aucun déclencheur exécutable directement', r.rows[0].n === 0, r.rows);
 
@@ -264,7 +265,7 @@ ligne2',48.17,2.25)`);
   r = await admin.query(`select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('public','private') and (p.prorettype='trigger'::regtype or p.proname='refresh_votes') and (has_function_privilege('anon',p.oid,'execute') or has_function_privilege('authenticated',p.oid,'execute'))`);
   ok('aucune fonction interne/déclencheur exécutable par les clients', r.rows.length === 0, r.rows);
   r = await admin.query(`select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('public','private') and has_function_privilege('anon',p.oid,'execute') order by 1`);
-  ok('anon n\'exécute que nearby_reports', r.rows.length === 1 && r.rows[0].proname === 'nearby_reports', r.rows);
+  ok('anon n\'exécute que les recherches de doublons', r.rows.length === 2 && r.rows.every(f => ['nearby_reports', 'nearby_in'].includes(f.proname)), r.rows);
   r = await admin.query(`select public from storage.buckets where id='report-photos'`); ok('le bucket de photos est privé', r.rows[0].public === false, r.rows);
   // lecture signée : le public ne peut lire que les fichiers de photos validées
   const SP = (await as('authenticated', anonJ(G), `insert into public.reports (title,category,severity,place,lat,lng) values ('Signed','voirie',2,'Rue',48.17,2.25) returning id`)).rows[0].id;
@@ -344,6 +345,121 @@ ligne2',48.17,2.25)`);
   await admin.query("insert into auth.sessions (user_id, refreshed_at) values ($1, (now() at time zone 'utc') - interval '2 days'), ($2, (now() at time zone 'utc') - interval '35 days')", [act1, act2]);
   await admin.query('select private.purge_inactive_accounts()');
   r = await admin.query('select id from auth.users where id in ($1,$2)', [act1, act2]); ok('visiteur revenu récemment gardé, visiteur parti supprimé', r.rows.length === 1 && r.rows[0].id === act1, r.rows);
+
+  {
+  console.log('\n[Onglets, projets sur invitation]');
+  const GR = await mkUser('lecteur@x.fr', false), GE = await mkUser('Editeur@X.fr', false), GN = await mkUser('nonconfirme@x.fr', false), PUB = await mkUser('curieux@x.fr', false), PA = await mkUser(null, true);
+  await admin.query("update auth.users set email_confirmed_at = now() where id in ($1,$2,$3)", [GR, GE, PUB]);
+  const J = userJ, insD = (dom, cat, extra = '', ev = '') => `insert into public.reports (domain,title,category,severity,place,lat,lng${extra}) values ('${dom}','Fiche test','${cat}',2,'Rue X',48.1736,2.2513${ev}) returning id`;
+  r = await as('authenticated', J(PUB), "insert into public.project_access (email, can_edit) values ('curieux@x.fr', true)"); ok('un curieux ne peut pas s\'inviter lui-même', !!r.err, r);
+  r = await as('authenticated', J(ADM), "insert into public.project_access (email, can_edit) values ('lecteur@x.fr', false), ('editeur@x.fr', true), ('nonconfirme@x.fr', true)"); ok('l\'administrateur invite', !r.err && r.count === 3, r);
+  r = await as('authenticated', J(PUB), 'select * from public.project_access'); ok('la liste des invités est cachée', r.count === 0, r);
+  r = await as('authenticated', J(GR), 'select * from public.project_access'); ok('même pour un invité', r.count === 0, r);
+  r = await as('anon', {}, 'select * from public.project_access'); ok('et pour un visiteur', !!r.err, r);
+  const lvl = async j => (await as('authenticated', j, 'select public.my_access() as n')).rows[0].n;
+  ok('niveaux : curieux 0, lecteur 1, éditeur 2 (majuscules ignorées), admin 2', await lvl(J(PUB)) === 0 && await lvl(J(GR)) === 1 && await lvl(J(GE)) === 2 && await lvl(J(ADM)) === 2);
+  ok('e-mail invité mais non confirmé : aucun accès', await lvl(J(GN)) === 0);
+  ok('session anonyme : aucun accès', await lvl(anonJ(PA)) === 0);
+  r = await as('anon', {}, 'select public.my_access()'); ok('anon ne peut pas appeler my_access', !!r.err, r);
+
+  r = await as('authenticated', J(PUB), insD('projet_muni', 'etude')); ok('un curieux ne crée pas de projet', !!r.err, r);
+  r = await as('authenticated', J(GR), insD('projet_muni', 'etude')); ok('un lecteur non plus', !!r.err, r);
+  r = await as('authenticated', J(GE), insD('projet_muni', 'etude')); ok('un éditeur invité crée un projet', !r.err && r.count === 1, r); const P1 = r.rows[0].id;
+  r = await as('authenticated', J(ADM), insD('projet_prive', 'construction')); ok('l\'administrateur aussi', !r.err, r); const P2 = r.rows[0].id;
+  const sees = async (role, j, id) => (await as(role, j, `select id from public.reports where id='${id}'`)).count === 1;
+  ok('visiteur, session anonyme, curieux et non confirmé ne voient aucun projet', !await sees('anon', {}, P1) && !await sees('authenticated', anonJ(PA), P1) && !await sees('authenticated', J(PUB), P1) && !await sees('authenticated', J(GN), P2));
+  ok('lecteur, éditeur et admin les voient', await sees('authenticated', J(GR), P1) && await sees('authenticated', J(GR), P2) && await sees('authenticated', J(GE), P2) && await sees('authenticated', J(ADM), P1));
+  for (const [who, j] of [['curieux', J(PUB)], ['lecteur', J(GR)]]) {
+    r = await as('authenticated', j, `update public.reports set title='Piraté' where id='${P1}'`); ok(who + ' ne modifie pas un projet', r.count === 0 || !!r.err, r);
+    r = await as('authenticated', j, `delete from public.reports where id='${P1}'`); ok(who + ' ne supprime pas un projet', r.count === 0 || !!r.err, r);
+  }
+  r = await as('authenticated', J(GE), `update public.reports set title='Projet revu', status='progress' where id='${P2}' returning status`); ok('l\'éditeur modifie un projet et son avancement', !r.err && r.rows[0].status === 'progress', r);
+  r = await as('authenticated', J(GE), `update public.reports set hidden=true where id='${P2}' returning hidden`); ok('mais ne le masque pas', !r.err && r.rows[0].hidden === false, r);
+  r = await as('authenticated', J(GE), `update public.reports set domain='voirie' where id='${P2}'`); ok('personne ne change une fiche d\'onglet', !!r.err, r);
+  r = await as('authenticated', J(PUB), `insert into public.report_votes (report_id,voter,value) values ('${P1}','${PUB}',1)`); ok('un curieux ne vote pas sur un projet', !!r.err, r);
+  r = await as('authenticated', J(PUB), `select * from public.nearby_in(48.1736,2.2513,200,'projet_muni')`); ok('la recherche de doublons ne trahit aucun projet', r.count === 0, r);
+  r = await as('authenticated', J(PUB), 'select * from public.nearby_reports(48.1736,2.2513,200)'); ok('l\'ancienne recherche non plus', r.rows.every(x => ![P1, P2].includes(x.id)), r);
+
+  console.log('\n[Critères]');
+  const det = (id, d) => `insert into public.report_details (report_id,data) values ('${id}','${JSON.stringify(d)}')`;
+  r = await as('authenticated', J(PUB), insD('muni', 'scolaire')); ok('tout le monde peut signaler un bâtiment municipal', !r.err, r); const M1 = r.rows[0].id;
+  ok('visible du public', await sees('anon', {}, M1));
+  r = await as('authenticated', J(PUB), det(M1, { erp: 'R' })); ok('mais pas remplir les critères', !!r.err, r);
+  r = await as('authenticated', J(GR), det(M1, { erp: 'R' })); ok('un lecteur non plus', !!r.err, r);
+  r = await as('authenticated', J(GE), det(M1, { erp: 'R', surface: 120 })); ok('un éditeur oui', !r.err, r);
+  r = await as('authenticated', J(GE), det(P1, { budget: 10 })); ok('critères d\'un projet', !r.err, r);
+  r = await as('authenticated', J(GE), `insert into public.report_details (report_id,data) values ('${P2}','{"note":"<script>"}')`); ok('balises refusées', !!r.err, r);
+  r = await as('authenticated', J(GE), `insert into public.report_details (report_id,data) values ('${P2}', jsonb_build_object('n', repeat('a',9000)))`); ok('taille limitée', !!r.err, r);
+  r = await as('authenticated', J(GE), det(RID, { a: 1 })); ok('pas de critères sur la voirie', !!r.err, r);
+  r = await as('anon', {}, 'select report_id from public.report_details'); ok('le public lit les critères municipaux et rien d\'autre', r.count === 1 && r.rows[0].report_id === M1, r);
+  r = await as('authenticated', J(PUB), 'select report_id from public.report_details'); ok('un curieux connecté pareil', r.count === 1, r);
+  r = await as('authenticated', J(GR), 'select report_id from public.report_details'); ok('un invité lit tout', r.count === 2, r);
+
+  console.log('\n[Bâtiments privés]');
+  r = await as('authenticated', anonJ(PA), insD('prive', 'logement')); ok('un visiteur signale un bâtiment privé', !r.err, r); const V1 = r.rows[0].id;
+  ok('il reste caché du public jusqu\'à l\'accord d\'un admin', !await sees('anon', {}, V1) && !await sees('authenticated', J(PUB), V1) && await sees('authenticated', anonJ(PA), V1) && await sees('authenticated', J(ADM), V1));
+  r = await as('authenticated', anonJ(PA), `update public.reports set hidden=false where id='${V1}' returning hidden`); ok('l\'auteur ne peut pas le publier seul', !r.err && r.rows[0].hidden === true, r);
+  await as('authenticated', J(ADM), `update public.reports set hidden=false where id='${V1}'`); ok('l\'admin le publie', await sees('anon', {}, V1));
+  await as('authenticated', J(ADM), det(V1, { proprietaire: 'X' })); r = await as('anon', {}, `select * from public.report_details where report_id='${V1}'`); ok('ses critères restent invisibles du public', r.count === 0, r);
+  for (let i = 0; i < 4; i++) { const v = await mkUser(null, true); await as('authenticated', anonJ(v), `insert into public.report_votes (report_id,voter,value) values ('${M1}','${v}',-1)`); }
+  r = await admin.query('select status,down_count from public.reports where id=$1', [M1]); ok('les votes ne ferment pas une fiche de bâtiment', r.rows[0].status === 'open' && r.rows[0].down_count === 4, r.rows);
+  await admin.query("update public.reports set status='resolved', resolved_by='admin' where id=$1", [M1]); await admin.query("update public.reports set resolved_at = now() - interval '3 days' where id=$1", [M1]); await admin.query('select private.purge_resolved_reports()');
+  ok('un bâtiment terminé n\'est pas supprimé au bout de 24 h', await sees('anon', {}, M1));
+
+  console.log('\n[Catégories et tracés]');
+  r = await as('authenticated', J(ADM), insD('muni', 'eclairage')); ok('catégorie d\'un autre onglet refusée', !!r.err, r);
+  r = await as('authenticated', J(ADM), insD('mairie', 'autre')); ok('onglet inventé refusé', !!r.err, r);
+  const g = o => `,'${JSON.stringify(o)}'`;
+  r = await as('authenticated', J(ADM), insD('voirie', 'voirie', ',geom', g({ type: 'line', pts: [[48.17, 2.25], [48.171, 2.251]] }))); ok('une ligne est acceptée', !r.err, r);
+  r = await as('authenticated', J(ADM), insD('voirie', 'voirie', ',geom', g({ type: 'area', pts: [[48.17, 2.25], [48.171, 2.251], [48.17, 2.252]] }))); ok('une zone est acceptée', !r.err, r);
+  for (const [n, o] of [['zone à 2 points', { type: 'area', pts: [[48.17, 2.25], [48.171, 2.251]] }], ['hors commune', { type: 'line', pts: [[48.17, 2.25], [49, 2.251]] }], ['texte à la place d\'un nombre', { type: 'line', pts: [['48.17', 2.25], [48.171, 2.251]] }],
+    ['type inconnu', { type: 'x', pts: [[48.17, 2.25], [48.171, 2.251]] }], ['clé en plus', { type: 'line', pts: [[48.17, 2.25], [48.171, 2.251]], z: 1 }], ['101 points', { type: 'line', pts: Array(101).fill([48.17, 2.25]) }], ['sans points', { type: 'line' }]]) {
+    r = await as('authenticated', J(ADM), insD('voirie', 'voirie', ',geom', g(o))); ok('tracé refusé : ' + n, !!r.err, r);
+  }
+
+  console.log('\n[Documents]');
+  const doc = u => `${u}/${require('crypto').randomUUID()}.pdf`, obj = (p, u) => `insert into storage.objects (bucket_id,name,owner_id) values ('report-docs','${p}','${u}')`;
+  const row = (id, p, pub) => `insert into public.report_documents (report_id,path,name,size,is_public) values ('${id}','${p}','Plan.pdf',1000,${pub}) returning id`;
+  const d1 = doc(GE), d2 = doc(GE), d3 = doc(GE);
+  r = await as('authenticated', J(PUB), obj(doc(PUB), PUB)); ok('un curieux n\'envoie pas de document', !!r.err, r);
+  r = await as('authenticated', J(GR), obj(doc(GR), GR)); ok('un lecteur non plus', !!r.err, r);
+  r = await as('authenticated', J(GE), obj(doc(ADM), GE)); ok('pas dans le dossier d\'un autre', !!r.err, r);
+  r = await as('authenticated', J(GE), `insert into storage.objects (bucket_id,name) values ('report-docs','${GE}/${P1}.html')`); ok('ni une page web déguisée', !!r.err, r);
+  r = await as('authenticated', J(GE), obj(d1, GE)); ok('l\'éditeur envoie un document', !r.err, r); await as('authenticated', J(GE), obj(d2, GE)); await as('authenticated', J(GE), obj(d3, GE));
+  r = await as('authenticated', J(GE), row(M1, d1, false)); ok('document interne sur un bâtiment', !r.err, r); const D1 = r.rows[0].id;
+  r = await as('authenticated', J(GE), row(M1, d2, true)); ok('document public', !r.err, r);
+  r = await as('authenticated', J(GE), row(P1, d3, true)); ok('document sur un projet, même coché public', !r.err, r);
+  r = await as('authenticated', J(PUB), row(M1, doc(PUB), true)); ok('un curieux ne rattache rien', !!r.err, r);
+  await admin.query('grant select on storage.objects to anon; grant usage on schema storage to anon');
+  const files = async (role, j) => (await as(role, j, "select name from storage.objects where bucket_id='report-docs'")).rows.map(x => x.name);
+  for (const [n, role, j] of [['visiteur', 'anon', {}], ['curieux', 'authenticated', J(PUB)], ['session anonyme', 'authenticated', anonJ(PA)]]) {
+    r = await as(role, j, 'select path from public.report_documents'); const f = await files(role, j);
+    ok(n + ' : voit seulement le document public du bâtiment, fiche et fichier', r.count === 1 && r.rows[0].path === d2 && f.length === 1 && f[0] === d2, [r, f]);
+  }
+  r = await as('authenticated', J(GR), 'select path from public.report_documents'); ok('le lecteur invité voit les trois', r.count === 3 && (await files('authenticated', J(GR))).length === 3, r);
+  r = await as('authenticated', J(GR), `delete from public.report_documents where id='${D1}'`); ok('mais n\'en supprime aucun', r.count === 0, r);
+  r = await as('authenticated', J(GR), `update public.report_documents set is_public=true where id='${D1}'`); ok('ni n\'en rend un public', r.count === 0, r);
+  r = await as('authenticated', J(GE), `delete from storage.objects where name='${d1}'`); ok('un fichier rattaché ne peut pas être échangé', r.count === 0, r);
+  await as('authenticated', J(GE), `delete from public.report_documents where id='${D1}'`); r = await as('authenticated', J(GE), `delete from storage.objects where name='${d1}'`); ok('une fois détaché, il est effacé', r.count === 1, r);
+  r = await as('authenticated', J(PUB), 'select * from public.doc_orphans()'); ok('liste des fichiers orphelins : rien pour un curieux', r.count === 0, r);
+
+  console.log('\n[Photos de projet, retrait d\'accès]');
+  const uu = () => require('crypto').randomUUID(), pp = `${GE}/${uu()}.jpg`;
+  r = await as('authenticated', J(GE), `insert into public.report_photos (report_id,path) values ('${P2}','${pp}')`); ok('un éditeur ajoute une photo au projet d\'un autre', !r.err, r);
+  r = await as('authenticated', J(GR), `select approved from public.report_photos where report_id='${P2}'`); ok('visible des invités sans attente', r.count === 1 && r.rows[0].approved === true, r);
+  r = await as('anon', {}, `select * from public.report_photos where report_id='${P2}'`); ok('invisible du public', r.count === 0, r);
+  r = await as('authenticated', J(PUB), `select * from public.report_photos where report_id='${P2}'`); ok('invisible d\'un curieux', r.count === 0, r);
+  const GX = await mkUser('partant@x.fr', false); await admin.query('update auth.users set email_confirmed_at = now() where id=$1', [GX]);
+  await as('authenticated', J(ADM), "insert into public.project_access (email, can_edit) values ('partant@x.fr', true)");
+  r = await as('authenticated', J(GX), insD('projet_muni', 'etude')); const P9 = r.rows[0].id;
+  r = await as('authenticated', J(GX), 'select public.delete_my_account(true)');
+  ok('un invité qui part laisse ses projets et perd son invitation', !r.err && await sees('authenticated', J(ADM), P9) && (await admin.query("select 1 from public.project_access where email='partant@x.fr'")).rowCount === 0, r);
+  await as('authenticated', J(ADM), "delete from public.project_access where email='editeur@x.fr'");
+  ok('accès retiré : l\'éditeur ne voit plus aucun projet, même le sien', !await sees('authenticated', J(GE), P1) && !await sees('authenticated', J(GE), P2));
+  r = await as('authenticated', J(GE), `update public.reports set title='Retour' where id='${P1}'`); ok('et ne le modifie plus', r.count === 0 || !!r.err, r);
+  r = await as('authenticated', J(GE), 'select * from public.report_photos'); ok('ni ses photos de projet', r.rows.every(x => x.report_id !== P2), r);
+
+  }
 
   console.log(`\n=== ${pass} réussis, ${fail} échoués ===`);
   await admin.end(); await pg.stop(); process.exit(fail ? 1 : 0);
