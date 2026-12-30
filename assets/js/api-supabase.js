@@ -96,14 +96,16 @@ Pith.backends.supabase = (() => {
     user() { return { ...cur }; },
     onAuthChange(f) { listeners.push(f); },
 
-    async listReports() {
+    /* early : reçoit la liste sans les photos dès qu'elle arrive (connexion lente) */
+    async listReports(early) {
+      const give = rows => { if (early) early(rows.map(model.fromRow).filter(Boolean)); return withPhotos(rows); };
       const get = f => f(sb.from('reports').select(cols())).order('created_at', { ascending: false }).limit(1000);
       if (ready) {                                                         // la voirie à part : beaucoup de signalements ne doivent pas chasser les bâtiments et les projets
         const [a, b] = await Promise.all([get(q => q.eq('domain', 'voirie')), get(q => q.neq('domain', 'voirie'))]);
-        if (!missing(a.error)) return withPhotos([...check(a, 'Impossible de charger les signalements.'), ...check(b, 'Impossible de charger les signalements.')]);
+        if (!missing(a.error)) return give([...check(a, 'Impossible de charger les signalements.'), ...check(b, 'Impossible de charger les signalements.')]);
         ready = false;
       }
-      return withPhotos(check(await get(q => q), 'Impossible de charger les signalements.'));
+      return give(check(await get(q => q), 'Impossible de charger les signalements.'));
     },
     ready() { return ready; },
 

@@ -831,3 +831,8 @@ body.drawing:not(.measuring) .panel,body.drawing .card{display:none!important}
 .access input,.access select{border:1px solid var(--line);background:var(--paper);border-radius:10px;padding:9px 12px}.access input{flex:1 1 220px;min-width:0}
 .tabs-main .ts{display:none}
 @media (max-width:760px){.tabs-main .tl{display:none}.tabs-main .ts{display:inline}.tabs-main button{padding:8px 9px}body.drawing .toast{top:190px}}
+
+/* Chargement de la liste */
+.empty .btn{margin-top:12px}
+.spin{display:block;width:26px;height:26px;margin:0 auto 12px;border:3px solid var(--line);border-top-color:var(--btn);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}

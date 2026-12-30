@@ -111,15 +111,22 @@
     : `<span class="sev-tag sev-${r.severity}">${esc(sevOf(r.domain, r.severity).label)}</span>`;
   const progWord = r => r.domain === 'voirie' ? 'Pris en charge' : 'En cours';
 
+  /* Premier chargement : 'wait' → 'slow' (15 s sans réponse) ou 'fail' → 'ok'. Sans ça, une connexion lente ressemble à « aucun signalement ». */
+  let loadState = 'wait';
+  const setNet = v => { loadState = v; if (v !== 'ok') renderList(); };
+  const slowTimer = setTimeout(() => { if (loadState === 'wait') setNet('slow'); }, 15000);
   function emptyText() {
+    if (loadState === 'wait') return '<span class="spin" aria-hidden="true"></span>Chargement des signalements…';
+    if (loadState !== 'ok') return (loadState === 'slow' ? 'Ta connexion est lente, le chargement continue…' : 'Impossible de charger les signalements.<br>Vérifie ta connexion internet.') + '<br><button type="button" class="btn small" data-retry>Réessayer</button>';
     if (tab !== 'voirie' && !api.ready()) return isAdmin() ? 'Pour activer cet onglet, lance le fichier « A-LANCER.sql » dans Supabase, puis recharge la page.' : 'Cet onglet arrive bientôt.';
-    if (filter.mine && !myIds.size) return 'Tu n’as pas encore de signalement sur cet appareil.<br>Un problème près de chez toi ? Signale-le !';
+    if (filter.mine && !reports.some(r => myIds.has(r.id))) return (user.anonymous ? 'Tu n’as pas encore de signalement sur cet appareil.' : 'Aucun signalement fait avec ce compte.<br>Ceux faits avant de te connecter n’y sont pas rattachés.') + '<br><button type="button" class="btn small" data-allrep>Voir tous les signalements</button>';
+    if (filter.mine && !reports.some(r => inTab(r) && myIds.has(r.id))) return 'Rien de toi dans cet onglet.<br><button type="button" class="btn small" data-allrep>Voir toutes les fiches</button>';
     if (filter.cats.size || filter.sev || filter.mine || filter.q) return 'Rien ne correspond à ces filtres.';
     return tab === 'voirie' ? 'Aucun signalement ne correspond.<br>Un problème près de chez toi ? Signale-le !' : tab === 'projets' ? (isTeamUser() ? 'Aucun projet pour le moment.<br>Ajoute le premier avec le bouton ＋ en haut.' : 'Aucun projet pour le moment.') : 'Aucun bâtiment pour le moment.<br>Ajoute le premier avec le bouton ＋ en haut.';
   }
   function renderList() {
     const list = visible(), n = list.length;
-    $('#count').textContent = plural(n, domains[curDomain()].one) + (tab !== 'voirie' || filter.mine ? '' : ' ouvert' + (n > 1 ? 's' : ''));
+    $('#count').textContent = loadState !== 'ok' && !n ? (loadState === 'fail' ? 'Connexion impossible' : 'Chargement…') : plural(n, domains[curDomain()].one) + (tab !== 'voirie' || filter.mine ? '' : ' ouvert' + (n > 1 ? 's' : ''));
     $('#btnList').disabled = !n;
     $('#list').innerHTML = n ? list.map(r =>
       `<button type="button" class="evt ${catClass(r)}${r.status === 'resolved' ? ' resolved' : ''}" data-id="${esc(r.id)}" aria-current="${r.id === selectedId}">
@@ -310,7 +317,7 @@
   const replace = r => { if (!r) return; const i = reports.findIndex(x => x.id === r.id); i >= 0 ? reports[i] = r : reports.unshift(r); };
 
   async function guarded(fn, fallback) {
-    if (busy) return; busy = true;
+    if (busy) return void toast('Un instant, l’action précédente n’est pas terminée…', 'info'); busy = true;
     try { return await fn(); } catch (e) { toast(e && e.message ? e.message : fallback || 'Une erreur est survenue.', 'error'); } finally { busy = false; }
   }
 
@@ -340,9 +347,9 @@
   }
   async function fetchAll(isLast, last) {
     const who = api.user();
-    const [rs, ids, vs, fs] = await Promise.all([api.listReports(), api.myReportIds(), api.myVotes(), api.myFlags()]);
+    const [rs, ids, vs, fs] = await Promise.all([api.listReports(rows => { if (loadState === 'ok' || !isLast()) return; loadState = 'ok'; clearTimeout(slowTimer); reports = rows; render(); }), api.myReportIds(), api.myVotes(), api.myFlags()]);
     if (!isLast()) return last();
-    user = who; reports = rs; myIds = ids; myVotes = vs; myFlags = fs;
+    loadState = 'ok'; clearTimeout(slowTimer); user = who; reports = rs; myIds = ids; myVotes = vs; myFlags = fs;
     $('#btnAdminOpen').hidden = !isAdmin(); sheets.clear();
     if (tabs[tab].team && user.level < 1) showTab('voirie', true);
     paintTabs();
@@ -358,7 +365,7 @@
   const onFilterClick = ev => {
     const c = ev.target.closest('[data-cat]'), t = ev.target.closest('[data-tog]');
     if (c) filter.cats.has(c.dataset.cat) ? filter.cats.delete(c.dataset.cat) : filter.cats.add(c.dataset.cat);
-    else if (t) filter[t.dataset.tog] = !filter[t.dataset.tog];
+    else if (t) { filter[t.dataset.tog] = !filter[t.dataset.tog]; if (filter[t.dataset.tog]) showList(); }
     else return;
     renderChips(); render();
   };
@@ -372,7 +379,10 @@
   $('#sort').innerHTML = sortOptions('prio');
   $('#sort').addEventListener('change', ev => { filter.sort = SORTS[ev.target.value] ? ev.target.value : 'prio'; render(); });
   $('#search').addEventListener('input', ev => { filter.q = ev.target.value.trim().slice(0, 60); renderChips(); render(); });
-  $('#list').addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) select(b.dataset.id); });
+  $('#list').addEventListener('click', ev => {
+    if (ev.target.closest('[data-retry]')) return location.reload();
+    if (ev.target.closest('[data-allrep]')) { filter.mine = false; renderChips(); return render(); }
+    const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) select(b.dataset.id); });
 
   /* Fiche en grand (PC) : la même fiche est déplacée dans une fenêtre, avec les images à gauche et les infos à droite. */
   function openBig() { $('#dlgBig').appendChild($('#card')); $('#dlgBig').showModal(); renderCard(); $('#card [data-act=big]').focus(); }
@@ -471,7 +481,7 @@
   const listNote = () => filter.cats.size || filter.sev || filter.mine || filter.q ? 'Seulement les fiches correspondant aux filtres choisis.' : '';
   $('#btnList').addEventListener('click', () => guarded(async () => {
     listNow = visible().filter(r => !r.hidden).sort(byPriority); if (!listNow.length) return toast('Rien à lister ici.', 'info');
-    if (tab !== 'voirie') { const got = await api.sheets(listNow.map(r => r.id)); listNow.forEach(r => { const g = got.get(r.id); if (g) { g.details = g.details ? model.details(r.domain, g.details) : null; sheets.set(r.id, g); } }); }
+    if (tab !== 'voirie') { const b = $('#btnList'); b.textContent = 'Chargement…'; let got; try { got = await api.sheets(listNow.map(r => r.id)); } finally { b.textContent = 'Liste'; } listNow.forEach(r => { const g = got.get(r.id); if (g) { g.details = g.details ? model.details(r.domain, g.details) : null; sheets.set(r.id, g); } }); }
     $('#lsTitle').textContent = 'Liste résumée : ' + listTitle(); $('#lsLead').textContent = `${plural(listNow.length, 'fiche')}, de la plus importante à la moins importante. ${listNote()}`;
     $('#lsRows').innerHTML = listNow.map((r, i) => `<button type="button" class="ls ${catClass(r)}" data-id="${esc(r.id)}"><b class="n">${i + 1}</b><span class="t"><b>${esc(r.title)}</b><small>${esc(r.place)} · ${esc(catOf(r).label)}${r.status === 'open' ? '' : ' · ' + esc(output.status(r))}</small></span><span class="sev-tag sev-${r.severity}">${esc(sevOf(r.domain, r.severity).label)}</span></button>`).join('');
     $('#dlgList').showModal(); $('#lsRows').scrollTop = 0;
@@ -508,6 +518,7 @@
   function layoutSheet() {
     if (mq.matches) snapTo(snapIdx); else { panel.style.height = ''; root.style.removeProperty('--sheet-h'); }
   }
+  const showList = () => { if (mq.matches) snapTo(2); };                   // téléphone : la liste est sous les filtres, on ouvre le panneau en grand pour la voir
   const nearest = h => snaps.reduce((b, v, i) => Math.abs(v - h) < Math.abs(snaps[b] - h) ? i : b, 0);
   sheetTop.addEventListener('pointerdown', ev => {
     if (!mq.matches || ev.target.closest('button')) return;
@@ -784,7 +795,9 @@
     guarded(async () => { await api.resetPassword(email); toast('Si un compte existe, un e-mail vient d’être envoyé.'); });
   });
   $('#btnLogout').addEventListener('click', () => guarded(async () => { await api.signOut(); $('#dlgAccount').close(); filter.mine = false; renderChips(); await loadAll(); toast('Déconnecté.'); }));
-  $('#btnMine').addEventListener('click', () => { filter.mine = true; renderChips(); render(); $('#dlgAccount').close(); });
+  $('#btnMine').addEventListener('click', () => {
+    const has = r => myIds.has(r.id) && !team(r.domain); if (tab === 'projets' || !reports.some(r => inTab(r) && has(r))) { const first = reports.find(has); showTab(first ? first.domain : 'voirie'); }   // on va dans l'onglet où il y en a
+    filter.mine = true; renderChips(); render(); $('#dlgAccount').close(); showList(); });
 
   $('#newPassForm').addEventListener('submit', ev => {
     ev.preventDefault(); const pw = $('#npPass').value;
@@ -1186,5 +1199,5 @@
 
   /* ========= Démarrage ========= */
   paintTabs(); renderChips(); render(); layoutSheet();
-  api.init().finally(() => { starting = false; }).then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).catch(e => toast(e && e.message ? e.message : 'Connexion au serveur impossible.', 'error'));
+  api.init().finally(() => { starting = false; }).then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).catch(e => { if (loadState !== 'ok') setNet('fail'); toast(e && e.message ? e.message : 'Connexion au serveur impossible.', 'error'); });
 })();
