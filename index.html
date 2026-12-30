@@ -35,7 +35,7 @@
 <link rel="preconnect" href="https://tile.openstreetmap.org">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=41">
+<link rel="stylesheet" href="assets/css/style.css?v=42">
 </head>
 <body>
 
@@ -95,8 +95,8 @@
 
 <!-- Dessin et mesures sur la carte -->
 <div class="float drawbar" id="drawBar" role="status" hidden>
-  <span id="drawTxt"></span>
-  <div><button class="btn small" id="drawUndo" type="button">Effacer le dernier point</button><button class="btn small primary" id="drawOk" type="button">Terminer</button><button class="btn small" id="drawNo" type="button">Annuler</button></div>
+  <p><span id="drawTxt"></span><small id="drawTip"></small></p>
+  <div><button class="btn small" id="drawUndo" type="button">Revenir en arrière</button><button class="btn small primary" id="drawOk" type="button">Terminer</button><button class="btn small" id="drawNo" type="button">Annuler</button></div>
 </div>
 
 <div class="float notice" id="notice" role="region" aria-label="Information sur le stockage" hidden>
@@ -127,6 +127,8 @@
         <button class="btn small" id="pickBtn" type="button">Un point</button>
         <button class="btn small" id="lineBtn" type="button">Une ligne</button>
         <button class="btn small" id="areaBtn" type="button">Une zone</button>
+        <button class="btn small" id="parcelBtn" type="button">Des parcelles</button>
+        <button class="btn small" id="shapeBtn" type="button" hidden>Bouger les points</button>
         <span class="hint" id="pickInfo">Aucune position choisie</span>
       </div>
     </div>

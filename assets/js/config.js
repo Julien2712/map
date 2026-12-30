@@ -103,7 +103,8 @@ window.Pith = {
 
   /* Critères des fiches. type : select, text, area (texte long), m2, eur, date. */
   const YN = ['Oui', 'Non', 'À vérifier'], STATE = ['Très bon', 'Bon', 'Moyen', 'Mauvais', 'Très mauvais'];
-  const parcelle = { k: 'parcelle', label: 'Parcelle cadastrale', type: 'text', hint: 'AN 135', cadastre: true };
+  const parcelle = { k: 'parcelle', label: 'Parcelles cadastrales', type: 'text', hint: 'AN 135, AN 136', max: 400, cadastre: true };
+  const zone = { k: 'zone_plu', label: 'Zone du PLU', type: 'text', hint: 'UFa' };
   P.criteria = {
     muni: [
       { title: 'Administratif', fields: [
@@ -113,7 +114,8 @@ window.Pith = {
         { k: 'convention', label: 'Convention d’occupation', type: 'select', options: YN },
         { k: 'convention_detail', label: 'Détail de la convention', type: 'text', hint: 'Avec qui, jusqu’à quand' },
         parcelle,
-        { k: 'surf_parcelle', label: 'Surface de la parcelle', type: 'm2' },
+        zone,
+        { k: 'surf_parcelle', label: 'Surface des parcelles', type: 'm2' },
         { k: 'surf_plancher', label: 'Surface de plancher', type: 'm2' },
         { k: 'contrats', label: 'Contrats d’entretien des équipements', type: 'area', hint: 'Chaudière, ascenseur, alarme incendie… et leur échéance' }
       ] },
@@ -131,7 +133,8 @@ window.Pith = {
         { k: 'usage', label: 'Utilisation, occupation', type: 'text' },
         { k: 'etat', label: 'État global du bâtiment', type: 'select', options: STATE },
         parcelle,
-        { k: 'surf_parcelle', label: 'Surface de la parcelle', type: 'm2' },
+        zone,
+        { k: 'surf_parcelle', label: 'Surface des parcelles', type: 'm2' },
         { k: 'surf_plancher', label: 'Surface de plancher', type: 'm2' },
         { k: 'problemes', label: 'Problèmes connus', type: 'area' },
         { k: 'suites', label: 'Suites données', type: 'area', hint: 'Courrier, visite, procédure en cours' }
@@ -146,6 +149,7 @@ window.Pith = {
         { k: 'debut', label: 'Début prévu', type: 'date' },
         { k: 'fin', label: 'Fin prévue', type: 'date' },
         parcelle,
+        zone,
         { k: 'surf_parcelle', label: 'Surface du terrain', type: 'm2' },
         { k: 'surf_plancher', label: 'Surface de plancher', type: 'm2' },
         { k: 'notes', label: 'Points à suivre', type: 'area' }
@@ -159,6 +163,7 @@ window.Pith = {
         { k: 'debut', label: 'Début prévu', type: 'date' },
         { k: 'fin', label: 'Fin prévue', type: 'date' },
         parcelle,
+        zone,
         { k: 'surf_parcelle', label: 'Surface du terrain', type: 'm2' },
         { k: 'surf_plancher', label: 'Surface de plancher', type: 'm2' },
         { k: 'notes', label: 'Points à suivre', type: 'area' }

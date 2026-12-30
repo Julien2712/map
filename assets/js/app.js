@@ -12,7 +12,7 @@
   const filter = { cats: new Set(), sev: null, mine: false, q: '', sort: 'prio' };
   const isAdmin = () => user.role === 'admin';
   let tab = 'voirie', sub = '';                                          // onglet affiché ; dans « Projets » : municipaux, privés, ou les deux ('')
-  let pickedGeom = null, drawing = false, formDomain = 'voirie';
+  let pickedGeom = null, drawing = false, shaping = null, formDomain = 'voirie';
   const sheets = new Map();                                              // critères et documents des fiches déjà ouvertes
   const team = d => !!domains[d].team;                                   // onglet réservé aux personnes invitées
   const isTeamUser = () => user.level === 2;                             // peut remplir les critères et gérer les documents (vérifié par la base)
@@ -149,11 +149,12 @@
     });
     cells.forEach(g => g.length === 1 ? single.push(g[0]) : addCluster(g));
     single.forEach(r => {
-      if (r.geom) {                                                        // ligne ou zone dessinée à la place du repère
-        const pts = r.geom.pts, on = r.id === selectedId, look = `shape ${catClass(r)}${on ? ' active' : ''}${r.status === 'resolved' ? ' resolved' : ''}`, make = r.geom.type === 'area' ? L.polygon : L.polyline;
+      if (r.id === shaping) return;                                       // son tracé est en train d'être modifié
+      if (r.geom) {                                                        // ligne, zone ou parcelles à la place du repère
+        const pts = geo.latlngs(r.geom), on = r.id === selectedId, look = `shape ${catClass(r)}${on ? ' active' : ''}${r.status === 'resolved' ? ' resolved' : ''}`, make = r.geom.type === 'line' ? L.polyline : L.polygon;
         if (r.geom.type === 'line') L.polyline(pts, { className: 'shape-hit', weight: 22 }).on('click', e => { L.DomEvent.stopPropagation(e); hit(r, e); }).addTo(layer);   // zone de clic plus large que le trait
         make(pts, { className: look, weight: on ? 6 : 4 }).on('click', e => { L.DomEvent.stopPropagation(e); hit(r, e); }).bindTooltip(document.createTextNode(r.title), { sticky: true, className: 'shape-tip' }).addTo(layer);
-        const px = pts.map(p => map.project(p, z)), size = Math.max(Math.max(...px.map(p => p.x)) - Math.min(...px.map(p => p.x)), Math.max(...px.map(p => p.y)) - Math.min(...px.map(p => p.y)));
+        const px = geo.points(r.geom).map(p => map.project(p, z)), size = Math.max(Math.max(...px.map(p => p.x)) - Math.min(...px.map(p => p.x)), Math.max(...px.map(p => p.y)) - Math.min(...px.map(p => p.y)));
         if (size >= 26) return;                                            // trop petit à ce zoom : on garde aussi le repère
       }
       L.marker([r.lat, r.lng], { icon: pinIcon(r, r.id === selectedId), title: r.title, keyboard: true }).on('click', e => hit(r, e)).addTo(layer);
@@ -254,6 +255,7 @@
         ${canEdit(r) ? `<div class="act-label">${isAdmin() ? 'Administration' : team(r.domain) ? 'Gérer le projet' : 'Ma fiche'}</div>
         <div class="act-group">
           <button class="btn small" type="button" data-act="edit">Modifier</button>
+          ${r.geom ? `<button class="btn small" type="button" data-act="shape">${r.geom.type === 'parcels' ? 'Modifier les parcelles' : 'Bouger les points'}</button>` : ''}
           ${isAdmin() && r.hidden ? `<button class="btn small" type="button" data-act="unhide">${r.domain === 'prive' ? 'Rendre visible' : 'Réafficher'}</button>` : isAdmin() || team(r.domain) ? `${r.status === 'resolved' ? '' : statusBtn(r, 'data-act')}<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : esc(dom.doneAct)}</button>${team(r.domain) ? '' : '<button class="btn small" type="button" data-act="hide">Masquer</button>'}` : ''}
           <button class="btn small danger" type="button" data-act="delete">Supprimer</button>
         </div>` : ''}
@@ -282,7 +284,7 @@
   /* Changement d'onglet : si aucune fiche n'est visible sur la partie libre de la carte, on recadre dessus. */
   function frameTab() {
     const list = visible().filter(canSee); if (!list.length) return;
-    const a = clearArea(), pts = list.flatMap(r => r.geom ? r.geom.pts : [[r.lat, r.lng]]), box = a.box;
+    const a = clearArea(), pts = list.flatMap(r => r.geom ? geo.points(r.geom) : [[r.lat, r.lng]]), box = a.box;
     if (a.right - a.left < 80 || a.bottom - a.top < 80) return;
     if (pts.some(q => { const p = map.latLngToContainerPoint(q), x = p.x + box.left, y = p.y + box.top; return x > a.left + 10 && x < a.right - 60 && y > a.top + 40 && y < a.bottom - 6; })) return;
     map.flyToBounds(L.latLngBounds(pts), { paddingTopLeft: [a.left - box.left + 40, a.top - box.top + 50], paddingBottomRight: [box.right - a.right + 70, box.bottom - a.bottom + 30], maxZoom: 16, duration: .6 });
@@ -318,7 +320,7 @@
     tools.parcelOff(); render();
     if (!r) return;
     if (!sheets.has(id)) needSheet(id);
-    if (r.geom && fly) { const b = L.latLngBounds(r.geom.pts), z = Math.min(18, map.getBoundsZoom(b.pad(1.2))); return flyToVisible(geo.center(r.geom), Math.max(14, z)); }
+    if (r.geom && fly) { const b = L.latLngBounds(geo.points(r.geom)), z = Math.min(18, map.getBoundsZoom(b.pad(1.2))); return flyToVisible(geo.center(r.geom), Math.max(14, z)); }
     if (fly) return flyToVisible([r.lat, r.lng], Math.max(map.getZoom(), 17));
     const a = clearArea(), p = map.latLngToContainerPoint([r.lat, r.lng]), x = p.x + a.box.left, y = p.y + a.box.top;   // point touché mais caché par sa fiche : on le dégage, sans changer le zoom
     if (x < a.left + 20 || x > a.right - 20 || y < a.top + 50 || y > a.bottom - 6) flyToVisible([r.lat, r.lng], map.getZoom());
@@ -419,6 +421,7 @@
       return (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Lien copié.')).catch(() => toast(url, 'info'));
     }
     if (act === 'edit') return void guarded(async () => { if (r.domain !== 'voirie' && isTeamUser()) await loadSheet(r.id); if ($('#dlgBig').open) $('#dlgBig').close(); openForm(r); });
+    if (act === 'shape') return r.geom && canEdit(r) ? editShape(r) : undefined;
     if (act === 'reload') { sheets.delete(r.id); return needSheet(r.id); }
     if (act === 'pdf') return void makePdf(r, a).then(f => { if (f) { docs.save(f.blob, f.name); toast('Fiche enregistrée dans tes téléchargements.'); } });
     if (act === 'mail') return openMail(r);
@@ -554,13 +557,15 @@
     if (tools.busy()) return;
     if (picking) { pickedLatLng = e.latlng; pickedGeom = null; endPick(); return; }
     if (selectedId) return deselect();
-    if (tools.cadastre()) tools.showParcel(e.latlng);
+    if (tools.info()) tools.showPlace(e.latlng);
   });
+  const pickedText = () => pickedGeom ? (pickedGeom.type === 'parcels' ? '' : `${pickedGeom.type === 'line' ? 'Ligne' : 'Zone'} dessinée ✓ · `) + geo.describe(pickedGeom) : 'Position choisie ✓';
   function showPicked() {
+    $('#shapeBtn').hidden = !pickedGeom; if (pickedGeom) $('#shapeBtn').textContent = pickedGeom.type === 'parcels' ? 'Modifier les parcelles' : 'Bouger les points';
     if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
-    const ok = pickedGeom ? `${pickedGeom.type === 'line' ? 'Ligne' : 'Zone'} dessinée ✓ · ${geo.describe(pickedGeom)}` : 'Position choisie ✓';
+    const ok = pickedText();
     if (pickedLatLng) {
-      pickMarker = pickedGeom ? (pickedGeom.type === 'area' ? L.polygon : L.polyline)(pickedGeom.pts, { className: 'draw-shape', weight: 4, interactive: false }).addTo(map) : L.circleMarker(pickedLatLng, { radius: 9, color: '#fff', weight: 3, fillColor: '#c0623a', fillOpacity: 1, className: 'picked', interactive: false }).addTo(map);
+      pickMarker = pickedGeom ? (pickedGeom.type === 'line' ? L.polyline : L.polygon)(geo.latlngs(pickedGeom), { className: 'draw-shape', weight: 4, interactive: false }).addTo(map) : L.circleMarker(pickedLatLng, { radius: 9, color: '#fff', weight: 3, fillColor: '#c0623a', fillOpacity: 1, className: 'picked', interactive: false }).addTo(map);
       const key = pickedLatLng.lat.toFixed(6) + ',' + pickedLatLng.lng.toFixed(6);
       if (key !== geoKey) { geoKey = key; pickedAddress = null; addrJob = resolveAddress(pickedLatLng, key); }
       $('#pickInfo').textContent = pickedAddress ? ok + ' · ' + pickedAddress : ok;
@@ -572,7 +577,7 @@
     const a = await utils.reverseAddress(ll.lat, ll.lng);
     if (key !== geoKey || !a) return;
     pickedAddress = a;
-    $('#pickInfo').textContent = (pickedGeom ? `${pickedGeom.type === 'line' ? 'Ligne' : 'Zone'} dessinée ✓ · ${geo.describe(pickedGeom)}` : 'Position choisie ✓') + ' · ' + a;
+    $('#pickInfo').textContent = pickedText() + ' · ' + a;
     const pl = $('#fPlace'), street = a.split(',')[0];
     if (!pl.value.trim() || pl.value === autoPlace) { pl.value = street.slice(0, 80); autoPlace = pl.value; }
   }
@@ -580,10 +585,35 @@
   function endPick() { picking = false; document.body.classList.remove('picking'); showPicked(); $('#dlgForm').showModal(); }
   $('#pickBtn').addEventListener('click', startPick);
   /* Dessiner une ligne ou une zone à la place du repère */
-  function startDraw(type) {
+  function startDraw(type, from) {
+    if (type === 'parcels' && !api.ready()) return toast('Il faut d’abord lancer « A-LANCER.sql » dans Supabase.', 'info');
     drawing = true; $('#dlgForm').close(); if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
     const back = () => { drawing = false; showPicked(); $('#dlgForm').showModal(); };
-    tools.start(type, { done: g => { pickedGeom = g; const c = geo.center(g); pickedLatLng = L.latLng(c[0], c[1]); back(); }, cancel: back });
+    tools.start(type, { ...(from ? { edit: type !== 'parcels', pts: from.pts, items: from.items } : {}), done: g => { pickedGeom = g; const c = geo.center(g); pickedLatLng = L.latLng(c[0], c[1]); back(); fillParcels(g); }, cancel: back });
+  }
+  /* Numéros et surface totale des parcelles choisies, recopiés dans les critères */
+  function fillParcels(g) {
+    if (g.type !== 'parcels' || !$('#c_parcelle')) return; const i = geo.info(g);
+    $('#c_parcelle').value = i.refs.slice(0, 400); if ($('#c_surf_parcelle')) $('#c_surf_parcelle').value = i.m2;
+  }
+  $('#parcelBtn').addEventListener('click', () => startDraw('parcels', pickedGeom && pickedGeom.type === 'parcels' ? pickedGeom : null));
+  $('#shapeBtn').addEventListener('click', () => { if (pickedGeom) startDraw(pickedGeom.type, pickedGeom); });
+
+  /* Modifier directement le tracé d'une fiche déjà enregistrée */
+  function editShape(r) {
+    if ($('#dlgBig').open) $('#dlgBig').close();
+    const back = () => { shaping = null; drawing = false; render(); };
+    shaping = r.id; drawing = true; renderMarkers();
+    tools.start(r.geom.type, { edit: r.geom.type !== 'parcels', pts: r.geom.pts, items: r.geom.items, cancel: back, done: g => {
+      back();
+      guarded(async () => {
+        const ok = model.geom(g), c = geo.center(g); if (!ok) throw new Error('Ce tracé sort de Pithiviers ou a trop de points.');
+        const far = utils.distance([r.lat, r.lng], c) > 25, address = far ? await utils.reverseAddress(c[0], c[1]).catch(() => null) : null;
+        const n = await api.updateReport(r.id, { geom: ok, lat: c[0], lng: c[1], ...(address ? { address: address.slice(0, 160) } : {}) }); replace(n);
+        if (g.type === 'parcels' && r.domain !== 'voirie' && isTeamUser()) { const s = await loadSheet(r.id), i = geo.info(g); await api.saveDetails(r.id, { ...(s.details || {}), parcelle: i.refs.slice(0, 400), surf_parcelle: i.m2 }); sheets.delete(r.id); }
+        toast(g.type === 'parcels' ? 'Parcelles enregistrées.' : 'Tracé enregistré.'); select(r.id, false);
+      });
+    } });
   }
   $('#lineBtn').addEventListener('click', () => startDraw('line')); $('#areaBtn').addEventListener('click', () => startDraw('area'));
   $('#dlgForm').addEventListener('close', () => { if (!picking && !drawing) { pickedLatLng = null; pickedGeom = null; showPicked(); } });   // fermé sans envoyer : on retire le repère
@@ -609,14 +639,17 @@
       const id = 'c_' + f.k, val = v[f.k] === undefined ? '' : String(v[f.k]).replace('.', f.type === 'm2' || f.type === 'eur' ? ',' : '.'), lab = `<label for="${id}">${esc(f.label)}${f.type === 'm2' ? ' (m²)' : f.type === 'eur' ? ' (€)' : ''}</label>`;
       const inp = f.type === 'select' ? `<select id="${id}" data-crit="${f.k}"><option value="">Non renseigné</option>${f.options.map(o => `<option${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`
         : f.type === 'area' ? `<textarea id="${id}" data-crit="${f.k}" maxlength="900" placeholder="${esc(f.hint || '')}">${esc(val)}</textarea>`
-        : `<input id="${id}" data-crit="${f.k}" type="${f.type === 'date' ? 'date' : 'text'}"${f.type === 'm2' || f.type === 'eur' ? ' inputmode="decimal"' : ''} maxlength="140" placeholder="${esc(f.hint || '')}" value="${esc(val)}">`;
-      return `<div class="field${f.type === 'area' ? ' wide' : ''}">${lab}${inp}${f.cadastre ? '<button class="linkbtn" type="button" id="cadFill">Remplir avec le cadastre</button>' : ''}</div>`; }).join('')}</fieldset>`).join('');
+        : `<input id="${id}" data-crit="${f.k}" type="${f.type === 'date' ? 'date' : 'text'}"${f.type === 'm2' || f.type === 'eur' ? ' inputmode="decimal"' : ''} maxlength="${f.max || 140}" placeholder="${esc(f.hint || '')}" value="${esc(val)}">`;
+      return `<div class="field${f.type === 'area' ? ' wide' : ''}">${lab}${inp}${f.cadastre ? '<button class="linkbtn" type="button" id="cadFill">Remplir avec le cadastre et le PLU</button>' : ''}</div>`; }).join('')}</fieldset>`).join('');
   }
   $('#fDomain').addEventListener('change', ev => { if (domains[ev.target.value] && team(ev.target.value)) paintForm(ev.target.value, null); });
   /* Numéro et surface de la parcelle sous le point choisi */
   $('#critBox').addEventListener('click', async ev => {
     const b = ev.target.closest('#cadFill'); if (!b) return; if (!pickedLatLng) return void toast('Choisis d’abord l’endroit sur la carte.', 'info');
-    b.disabled = true; try { const p = await geo.parcel(pickedLatLng.lat, pickedLatLng.lng); if (!p) return void toast('Pas de parcelle à cet endroit (rue ou domaine public).', 'info'); $('#c_parcelle').value = p.ref; if ($('#c_surf_parcelle') && p.surface) $('#c_surf_parcelle').value = p.surface; toast(`Parcelle ${p.ref} : ${p.surface.toLocaleString('fr-FR')} m².`); }
+    b.disabled = true;
+    const at = pickedLatLng, box = $('#c_zone_plu'), plu = box ? geo.plu().then(d => { const z = geo.pluAt(d, at.lat, at.lng).zone; if (z) box.value = z.name; return z; }).catch(() => null) : null;
+    if (pickedGeom && pickedGeom.type === 'parcels') { fillParcels(pickedGeom); const z = await plu; b.disabled = false; return void toast(geo.describe(pickedGeom) + (z ? `, zone ${z.name}.` : '.')); }
+    try { const [p, z] = await Promise.all([geo.parcel(at.lat, at.lng), plu]); if (!p) return void toast(z ? `Zone ${z.name}. Pas de parcelle à cet endroit (rue ou domaine public).` : 'Pas de parcelle à cet endroit (rue ou domaine public).', 'info'); $('#c_parcelle').value = p.ref; if ($('#c_surf_parcelle') && p.surface) $('#c_surf_parcelle').value = p.surface; toast(`Parcelle ${p.ref} : ${p.surface.toLocaleString('fr-FR')} m²${z ? `, zone ${z.name}` : ''}.`); }
     catch (e) { toast(e.message, 'error'); } finally { b.disabled = false; }
   });
   function openForm(r) {
@@ -1159,7 +1192,7 @@
       <p><b>Toujours dégradé</b> : tu as vu le problème, il est encore là.<br><b>Réparé ou faux</b> : c’est réglé, ou le signalement est une erreur.</p><p>Un seul avis par personne, que tu peux changer à tout moment. Si quelqu’un a déjà signalé le même problème, confirme-le au lieu d’en créer un deuxième.</p>` },
     { t: 'L’indice de confiance', html: `<div class="help-art trusts"><div>${meter(1)}<span>À confirmer</span></div><div>${meter(2)}<span>Confirmé</span></div><div>${meter(3)}<span>Très fiable</span></div></div>
       <p>La jauge se remplit quand les 👍 dépassent les 👎. Quand les 👎 l’emportent nettement, le signalement passe automatiquement en « réparé », puis il est supprimé 24 h plus tard.</p><p>Un contenu abusif signalé par plusieurs personnes est masqué.</p>` },
-    { t: 'Les onglets et les outils', html: `<p>En haut, change d’onglet : <b>Voirie</b>, <b>Bâtiments municipaux</b> ou <b>Bâtiments privés</b>.</p><p>En bas à droite de la carte, tu peux zoomer, afficher la photo aérienne ou le cadastre, et mesurer une distance ou une surface.</p><p><b>Liste</b> donne le résumé de l’onglet, du plus important au moins important, à enregistrer en PDF.</p>` }
+    { t: 'Les onglets et les outils', html: `<p>En haut, change d’onglet : <b>Voirie</b>, <b>Bâtiments municipaux</b> ou <b>Bâtiments privés</b>.</p><p>En bas à droite de la carte, tu peux zoomer, afficher la photo aérienne, le cadastre ou le plan local d’urbanisme (PLU) avec son règlement, et mesurer une distance ou une surface.</p><p><b>Liste</b> donne le résumé de l’onglet, du plus important au moins important, à enregistrer en PDF.</p>` }
   ];
   let helpIdx = 0;
   function paintHelp() {

@@ -830,7 +830,7 @@ body.drawing:not(.measuring) .panel,body.drawing .card{display:none!important}
 .access{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .access input,.access select{border:1px solid var(--line);background:var(--paper);border-radius:10px;padding:9px 12px}.access input{flex:1 1 220px;min-width:0}
 .tabs-main .ts{display:none}
-@media (max-width:760px){.tabs-main .tl{display:none}.tabs-main .ts{display:inline}.tabs-main button{padding:8px 9px}body.drawing .toast{top:190px}}
+@media (max-width:760px){.tabs-main .tl{display:none}.tabs-main .ts{display:inline}.tabs-main button{padding:8px 9px}body.drawing .toast{top:225px}}
 
 /* Chargement de la liste */
 .empty .btn{margin-top:12px}
@@ -867,3 +867,39 @@ body.picking .topbar,body.drawing:not(.measuring) .topbar{pointer-events:none;op
 /* Grande fiche : la photo reste en vue pendant qu'on lit les critères ; sur téléphone, pas de vide autour d'elle */
 @media (min-width:901px){.dlg-big .has-ph .card-inner>.gallery{position:sticky;top:20px;align-self:start}}
 @media (max-width:900px){.dlg-big .gallery .photo-wrap:first-child .photo,.dlg-big .gallery.n1 .photo{height:auto;max-height:52vh}}
+
+/* ===== v42 : points déplaçables, parcelles, PLU ===== */
+.leaflet-edit-pane,.edit-pane{z-index:640}
+.vx,.vx-mid,.vx-move{display:grid;place-items:center;cursor:grab;touch-action:none}
+.vx::before,.vx-mid::before{content:"";display:block;border-radius:50%;background:#fff;border:3px solid #c0623a;box-shadow:0 1px 5px rgba(0,0,0,.35)}
+.vx::before{width:12px;height:12px}
+.vx.on::before{background:#c0623a;border-color:#fff;width:16px;height:16px}
+.vx-mid::before{width:7px;height:7px;border-width:2px;opacity:.8}
+.vx-move{background:#fff;color:#c0623a;border-radius:50%;box-shadow:0 1px 6px rgba(0,0,0,.35)}
+.vx-move svg{width:20px;height:20px}
+.vx:hover::before,.vx-mid:hover::before{box-shadow:0 0 0 5px rgba(192,98,58,.25)}
+.leaflet-dragging .vx,.vx:active,.vx-mid:active,.vx-move:active{cursor:grabbing}
+.drawbar p{margin:0;min-width:0}
+.drawbar small{display:block;font-weight:400;font-size:12.5px;color:var(--ink-soft);margin-top:1px}
+.drawbar .btn{white-space:nowrap}
+.pick-row .btn[hidden]{display:none}
+.mt-pop{overflow-y:auto;overscroll-behavior:contain}
+.mt-check+.hint{margin-top:4px}
+.plu-pane{z-index:350;pointer-events:none}.plu-names{z-index:360;pointer-events:none}
+.plu-pane path{stroke-linejoin:round}
+.plu-name{display:grid;place-items:center;font:700 13px var(--sans);text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 4px #fff,0 0 4px #fff}
+.plu-key{display:grid;gap:4px;margin:8px 0;font-size:12.5px}
+.plu-key span{display:flex;align-items:center;gap:8px}
+.plu-key i{flex:none;width:18px;height:12px;border:2px solid;border-radius:3px}
+.plu-docs{display:grid;gap:6px;margin-top:10px}
+.plu-docs a,.plot-pop a{display:block;padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);font-weight:700;font-size:13px;text-decoration:none}
+.plu-docs a:hover,.plot-pop a:hover{background:var(--paper-2)}
+.plot-pop{display:grid;gap:3px;font-family:var(--sans)}
+.plot-pop .plu-z{display:flex;align-items:center;gap:7px;margin-top:5px}
+.plot-pop .plu-z:first-child{margin-top:0}
+.plot-pop .plu-z i{width:12px;height:12px;border-radius:3px}
+.plot-pop .plu-r{color:var(--ink-soft);font-size:13px}
+.plot-pop a{margin-top:5px}
+.plot-popup .leaflet-popup-content{margin:14px 16px}
+.plot-popup .leaflet-popup-close-button{color:var(--ink-soft)!important}
+.mt-check input{flex:none}

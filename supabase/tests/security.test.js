@@ -25,6 +25,7 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261227000001_status_progress.sql'));
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261229000000_logic_fixes.sql'));
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261230000000_batiments_projets.sql'));
+  await admin.query(sql('supabase/migrations/20261231000000_parcelles.sql'));
   await admin.query(sql('supabase/A-LANCER.sql'));                                   // le fichier unique se relance sans erreur
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
@@ -422,6 +423,17 @@ ligne2',48.17,2.25)`);
   for (const [n, o] of [['zone à 2 points', { type: 'area', pts: [[48.17, 2.25], [48.171, 2.251]] }], ['hors commune', { type: 'line', pts: [[48.17, 2.25], [49, 2.251]] }], ['texte à la place d\'un nombre', { type: 'line', pts: [['48.17', 2.25], [48.171, 2.251]] }],
     ['type inconnu', { type: 'x', pts: [[48.17, 2.25], [48.171, 2.251]] }], ['clé en plus', { type: 'line', pts: [[48.17, 2.25], [48.171, 2.251]], z: 1 }], ['101 points', { type: 'line', pts: Array(101).fill([48.17, 2.25]) }], ['sans points', { type: 'line' }]]) {
     r = await as('authenticated', J(ADM), insD('voirie', 'voirie', ',geom', g(o))); ok('tracé refusé : ' + n, !!r.err, r);
+  }
+
+  {
+    const sq = [[48.17, 2.25], [48.171, 2.25], [48.171, 2.251]], it = (o = {}) => ({ ref: 'AN 135', m2: 3052, pts: sq, ...o }), par = (...items) => ({ type: 'parcels', items });
+    const put = o => as('authenticated', J(ADM), insD('projet_muni', 'etude', ',geom', g(o)));
+    r = await put(par(it(), it({ ref: 'ZA 12', m2: 0 }))); ok('deux parcelles acceptées', !r.err, r);
+    for (const [n, o] of [['aucune parcelle', par()], ['41 parcelles', par(...Array(41).fill(it()))], ['numéro piégé', par(it({ ref: '<b>1' }))], ['sans numéro', par({ m2: 1, pts: sq })], ['surface en texte', par(it({ m2: '3052' }))], ['surface négative', par(it({ m2: -1 }))], ['2 points', par(it({ pts: sq.slice(0, 2) }))],
+      ['hors commune', par(it({ pts: [[48.17, 2.25], [48.171, 2.25], [40, 2.251]] }))], ['trop de points', par(it({ pts: Array(1501).fill(sq[0]) }))], ['clé en plus', par(it({ x: 1 }))], ['clé en plus au niveau 1', { ...par(it()), pts: sq }], ['point invalide', par(it({ pts: [sq[0], sq[1], 'x'] }))], ['liste absente', { type: 'parcels' }]]) {
+      r = await put(o); ok('parcelles refusées : ' + n, !!r.err && /reports_geom_check/.test(JSON.stringify(r)), r);
+    }
+    r = await as('authenticated', J(ADM), insD('voirie', 'voirie')); const n1 = (await as('anon', {}, `select up_count from public.reports where id='${r.rows[0].id}'`)).rows[0]; ok('une fiche relue juste après sa création a déjà 1 pouce', n1.up_count === 1, n1);
   }
 
   console.log('\n[Documents]');

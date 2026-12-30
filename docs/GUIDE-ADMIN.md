@@ -56,6 +56,9 @@ Dans **Administration**, rubrique **Utilisateurs avec compte** : à côté de ch
 - **Projets** : invisible pour le public. Administration > « Accès à l'onglet Projets » : saisis l'e-mail, choisis Lecture ou Lecture et modification, puis Inviter. La personne crée ensuite un compte avec la même adresse. « Retirer » coupe l'accès tout de suite.
 - **Documents** : dans une fiche, « Ajouter des documents ». Ils restent internes ; l'œil les rend visibles par tous.
 - **Critères** : pendant l'ajout ou la modification d'une fiche, « Remplir avec le cadastre » donne le numéro et la surface de la parcelle.
+- **Plusieurs parcelles** : « Des parcelles » dans le formulaire, puis touche chaque parcelle sur la carte. Les numéros et la surface totale se remplissent tout seuls. « Modifier les parcelles » dans la fiche permet d'en ajouter ou d'en retirer.
+- **Bouger une zone ou une ligne** : « Bouger les points » dans la fiche. On fait glisser un point, un petit rond (ajoute un point) ou la croix du centre (déplace tout).
+- **PLU** : bouton des calques > « Plan local d'urbanisme ». Touche la carte pour connaître la zone et ouvrir son règlement. Les données viennent du Géoportail de l'urbanisme ; seul le document officiel fait foi.
 - **Liste** (en haut du panneau) : résumé de l'onglet affiché, du plus important au moins important, en PDF ou en tableur.
 - Les fiches de bâtiments et de projets ne sont jamais supprimées automatiquement.
 

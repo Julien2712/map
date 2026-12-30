@@ -40,15 +40,23 @@ Pith.model = (() => {
   }
 
   /* Ligne ou zone dessinée : { type: 'line' | 'area', pts: [[lat, lng], …] }, 100 points maximum. Renvoie une copie propre, ou null. */
+  const okPt = p => Array.isArray(p) && p.length === 2 && typeof p[0] === 'number' && typeof p[1] === 'number' && config.BOUNDS.contains(p);
+  const trim = p => [+p[0].toFixed(7), +p[1].toFixed(7)];
+  /* Parcelles choisies : { type: 'parcels', items: [{ ref: 'AN 135', m2: 3052, pts }] }, 40 parcelles et 1500 points maximum. */
+  function parcels(g) {
+    if (!Array.isArray(g.items) || !g.items.length || g.items.length > 40) return null;
+    let n = 0; const items = [];
+    for (const i of g.items) {
+      if (!i || typeof i.ref !== 'string' || !/^[0-9A-Z]{1,3} \d{1,5}$/.test(i.ref) || typeof i.m2 !== 'number' || !(i.m2 >= 0 && i.m2 <= 1e8) || !Array.isArray(i.pts) || i.pts.length < 3 || (n += i.pts.length) > 1500 || !i.pts.every(okPt)) return null;
+      items.push({ ref: i.ref, m2: i.m2, pts: i.pts.map(trim) });
+    }
+    return { type: 'parcels', items };
+  }
   function geom(g) {
+    if (g && typeof g === 'object' && g.type === 'parcels') return parcels(g);
     if (!g || typeof g !== 'object' || (g.type !== 'line' && g.type !== 'area') || !Array.isArray(g.pts)) return null;
     if (g.pts.length > 100 || g.pts.length < (g.type === 'area' ? 3 : 2)) return null;
-    const pts = [];
-    for (const p of g.pts) {
-      if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== 'number' || typeof p[1] !== 'number' || !config.BOUNDS.contains(p)) return null;
-      pts.push([+p[0].toFixed(7), +p[1].toFixed(7)]);
-    }
-    return { type: g.type, pts };
+    return g.pts.every(okPt) ? { type: g.type, pts: g.pts.map(trim) } : null;
   }
 
   /* Critères d'une fiche : seules les cases prévues dans config.js sont gardées, chacune avec son format. */
@@ -57,7 +65,7 @@ Pith.model = (() => {
     const out = {}; if (!raw || typeof raw !== 'object') return strict ? { data: out } : out;
     for (const f of fieldsOf(domain)) {
       const v = own(raw, f.k) ? String(raw[f.k] ?? '').normalize('NFC').replace(/\r\n?/g, '\n').trim() : ''; if (!v) continue;
-      const max = f.type === 'area' ? 900 : 140;
+      const max = f.max || (f.type === 'area' ? 900 : 140);
       let err = '';
       if (/[<>]/.test(v) || BAD.test(v)) err = 'caractères non autorisés (< et >).';
       else if (v.length > max) err = `${max} caractères maximum.`;

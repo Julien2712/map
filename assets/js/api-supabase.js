@@ -16,6 +16,7 @@ Pith.backends.supabase = (() => {
 
   // Traduit les erreurs techniques en messages clairs (les messages de la base sont déjà en français).
   function fail(error, fallback) {
+    if (/reports_geom_check/.test(error.message || '')) return new Error('Pour enregistrer des parcelles, un administrateur doit d’abord lancer le nouveau fichier « A-LANCER.sql » dans Supabase.');
     if (!error) return null;
     const m = String(error.message || '');
     if (error.code === '42501' || /permission denied|row-level security/i.test(m)) return new Error('Action non autorisée.');
@@ -184,7 +185,9 @@ Pith.backends.supabase = (() => {
       const r = await sb.from('reports').insert({ title: d.title, category: d.category, severity: d.severity, place: d.place, address: d.address ?? null, description: d.description, lat: d.lat, lng: d.lng, ...(ready ? { domain: d.domain, geom: d.geom } : {}) }).select(cols()).single();
       let row = check(r, 'Impossible d’enregistrer.');
       if (row.domain === 'prive' && cur.level < 2) row = { ...row, hidden: true };   // la base vient de le mettre en attente d'accord
-      return model.fromRow(row);
+      /* La réponse part avant que la base ait compté le vote de l'auteur : on relit la fiche pour avoir le bon nombre de pouces. */
+      try { const full = await one(row.id); if (full && full.id === row.id) return full; } catch { /* on garde la première réponse */ }
+      return model.fromRow(String(row.domain || 'voirie').startsWith('projet') ? row : { ...row, up_count: Math.max(1, Number(row.up_count) || 0) });
     },
     async updateReport(id, patch) {
       const allowed = ['title', 'category', 'severity', 'place', 'address', 'description', 'lat', 'lng', 'status', 'hidden', ...(ready ? ['geom'] : [])];
