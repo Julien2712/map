@@ -66,11 +66,54 @@ Pith.utils = (() => {
     const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close && bmp.close();
-    for (const q of [0.8, 0.7, 0.6, 0.5, 0.4]) {
+    return toJpeg(c, [0.8, 0.7, 0.6, 0.5, 0.4], 350);
+  }
+  /* Enregistre un dessin en JPEG sous une taille maximale (le serveur refuse au-delà de 400 ko). */
+  async function toJpeg(c, qualities, maxKb) {
+    for (const q of qualities) {
       const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
-      if (blob && blob.size <= 350 * 1024) return blob;
+      if (blob && blob.size <= maxKb * 1024) return blob;
     }
-    throw new Error('Image trop complexe, essaie une autre photo.');
+    throw new Error('Image trop complexe, essaie un autre fichier.');
+  }
+
+  /* PDF : chaque page devient une image, dans le navigateur. Le PDF lui-même n'est jamais envoyé (il peut contenir
+     du code, des fichiers cachés ou le nom de son auteur). L'outil (pdf.js de Mozilla) n'est chargé que si on en choisit un. */
+  const isPdf = f => !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
+  async function pdfToImages(file, max) {
+    if (file.size > 20 * 1024 * 1024) throw new Error('PDF trop lourd (20 Mo maximum).');
+    const data = new Uint8Array(await file.arrayBuffer());
+    if (!new TextDecoder('latin1').decode(data.subarray(0, 1024)).includes('%PDF-')) throw new Error('Ce fichier n’est pas un vrai PDF.');
+    const base = new URL('assets/vendor/pdfjs/', location.origin + location.pathname.replace(/[^/]*$/, '')).href;
+    let lib;
+    try { lib = await import(base + 'pdf.js'); } catch { throw new Error('Impossible d’ouvrir les PDF sur ce navigateur : envoie plutôt une photo ou une capture.'); }
+    lib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.js';
+    const task = lib.getDocument({ data, isEvalSupported: false, enableXfa: false, useWasm: false, wasmUrl: base + 'wasm/', standardFontDataUrl: base + 'fonts/', maxImageSize: 60e6 });
+    let late; const limit = new Promise((_, no) => { late = setTimeout(() => no(new Error('Ce PDF est trop long à lire, essaie une capture d’écran.')), 40000); });
+    const work = async () => {
+      const doc = await task.promise, blobs = [];
+      for (let i = 1; i <= Math.min(max, doc.numPages); i++) {
+        const page = await doc.getPage(i), v1 = page.getViewport({ scale: 1 });
+        let blob = null;
+        for (const side of [1800, 1400, 1000]) {                            // page très chargée : on réduit plutôt que de refuser
+          const v = page.getViewport({ scale: side / Math.max(v1.width, v1.height) });
+          const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(v.width)); c.height = Math.max(1, Math.round(v.height));
+          await page.render({ canvas: c, viewport: v, background: '#fff', intent: 'print' }).promise;
+          blob = await toJpeg(c, [0.85, 0.75, 0.65, 0.55], 380).catch(() => null); c.width = c.height = 0;
+          if (blob) break;
+        }
+        if (!blob) throw new Error('Une page de ce PDF est trop lourde, essaie une capture d’écran.');
+        blobs.push(blob); page.cleanup();
+      }
+      return { blobs, total: doc.numPages };
+    };
+    const job = work(); job.catch(() => {});
+    try { return await Promise.race([job, limit]); }
+    catch (e) {
+      if (e && e.name === 'PasswordException') throw new Error('Ce PDF est protégé par un mot de passe.');
+      if (e && e.name && e.name !== 'Error') { console.warn('pdf', e); throw new Error('Ce PDF est abîmé ou illisible.'); }
+      throw e;
+    } finally { clearTimeout(late); task.destroy().catch(() => {}); }
   }
 
   let timer;
@@ -90,5 +133,5 @@ Pith.utils = (() => {
       if (up) toastEnd = setTimeout(() => { try { t.hidePopover(); } catch { /* déjà fermée */ } }, 300);
     }, Math.min(8000, Math.max(3500, text.length * 70)));
   }
-  return { $, iso, addDays, todayISO, esc, uid, isUuid, reverseAddress, ago, fmtDate, safeGet, safeSet, safeDel, distance, sha256, compressImage, toast };
+  return { $, iso, addDays, todayISO, esc, uid, isUuid, reverseAddress, ago, fmtDate, safeGet, safeSet, safeDel, distance, sha256, compressImage, isPdf, pdfToImages, toast };
 })();

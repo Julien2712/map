@@ -24,12 +24,12 @@
 
   /* ========= Carte ========= */
   const map = L.map('map', {
-    center: config.CENTER, zoom: 15, minZoom: 12, maxZoom: 19,
+    center: config.CENTER, zoom: 15, minZoom: 12, maxZoom: 21,
     maxBounds: config.BOUNDS.pad(0.2), maxBoundsViscosity: 0.9, zoomControl: false, attributionControl: false
   });
   L.control.attribution({ prefix: false, position: 'bottomright' }).addTo(map);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
+    maxNativeZoom: 19, maxZoom: 21,                                       // OpenStreetMap s'arrête à 19 : au-delà, les images de 19 sont agrandies (aucune requête en plus)
     attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'
   }).addTo(map);
   const layer = L.layerGroup().addTo(map);
@@ -137,7 +137,7 @@
       .on('click', () => {
         if (picking) { pickedLatLng = L.latLng(lat, lng); return endPick(); }
         const b = L.latLngBounds(g.map(r => [r.lat, r.lng]));
-        b.getNorthEast().equals(b.getSouthWest()) ? map.flyTo([lat, lng], Math.min(19, map.getZoom() + 2)) : map.flyToBounds(b, { maxZoom: 18, padding: [70, 70], duration: .5 });
+        b.getNorthEast().equals(b.getSouthWest()) ? map.flyTo([lat, lng], Math.min(21, map.getZoom() + 2)) : map.flyToBounds(b, { maxZoom: 18, padding: [70, 70], duration: .5 });
       }).addTo(layer);
   }
   map.on('zoomend', renderMarkers);
@@ -431,14 +431,16 @@
   }
   $('#btnAdd').addEventListener('click', () => openForm(null));
 
+  let photoJob = 0;
   function clearPhoto() {
+    photoJob++; photoBusy = false;
     newPhotos.forEach(p => URL.revokeObjectURL(p.url)); newPhotos = []; keptPhotos = []; $('#fPhoto').value = ''; drawPhotos();
   }
   function drawPhotos() {
     const all = [...keptPhotos.map(p => ({ url: p.url, k: 'old', id: p.id })), ...newPhotos.map((p, i) => ({ url: p.url, k: 'new', id: String(i) }))];
-    $('#photoGrid').innerHTML = all.map((p, i) => `<div class="pg-item"><img src="${esc(p.url)}" alt="Aperçu de la photo ${i + 1}"><button type="button" class="pg-x" data-rm="${p.k}" data-pid="${esc(p.id)}" aria-label="Retirer la photo ${i + 1}">×</button></div>`).join('')
-      + (all.length ? `<span class="hint pg-count">${all.length} / ${MAX_PHOTOS}</span>` : '');
-    $('#fPhoto').disabled = all.length >= MAX_PHOTOS;
+    $('#photoGrid').innerHTML = all.map((p, i) => `<div class="pg-item"><img src="${esc(p.url)}" class="pg-img" alt="Aperçu de l’image ${i + 1}"><button type="button" class="pg-x" data-rm="${p.k}" data-pid="${esc(p.id)}" aria-label="Retirer l’image ${i + 1}">×</button></div>`).join('')
+      + (photoBusy ? '<span class="hint pg-count">Préparation…</span>' : all.length ? `<span class="hint pg-count">${all.length} / ${MAX_PHOTOS}</span>` : '');
+    $('#fPhoto').disabled = photoBusy || all.length >= MAX_PHOTOS;
   }
   $('#photoGrid').addEventListener('click', ev => {
     const b = ev.target.closest('[data-rm]'); if (!b) return;
@@ -447,13 +449,22 @@
     drawPhotos();
   });
   $('#fPhoto').addEventListener('change', async ev => {
-    const files = [...(ev.target.files || [])]; ev.target.value = ''; if (!files.length) return;
-    const room = MAX_PHOTOS - keptPhotos.length - newPhotos.length;
-    photoBusy = true; $('#formErr').textContent = files.length > room ? `Quatre photos au maximum : ${room > 1 ? `seules ${room} ont été gardées` : 'une seule a été gardée'}.` : '';
+    const files = [...(ev.target.files || [])]; ev.target.value = ''; if (!files.length || photoBusy) return;
+    const job = ++photoJob, room = () => MAX_PHOTOS - keptPhotos.length - newPhotos.length, notes = [];
+    const add = blob => newPhotos.push({ blob, url: URL.createObjectURL(blob) });
+    photoBusy = true; $('#formErr').textContent = ''; drawPhotos();
     try {
-      for (const f of files.slice(0, Math.max(0, room))) { const blob = await utils.compressImage(f); newPhotos.push({ blob, url: URL.createObjectURL(blob) }); }
-    } catch (e) { $('#formErr').textContent = e.message; }
-    finally { photoBusy = false; drawPhotos(); }
+      for (const f of files) {
+        if (room() <= 0) { notes.push(`${MAX_PHOTOS} images au maximum : les suivantes n’ont pas été ajoutées.`); break; }
+        if (utils.isPdf(f)) {
+          const r = await utils.pdfToImages(f, room()); if (job !== photoJob) return;    // formulaire fermé entre-temps
+          r.blobs.slice(0, room()).forEach(add);
+          if (r.total > r.blobs.length) notes.push(`Ce PDF a ${r.total} pages : ${r.blobs.length > 1 ? `seules les ${r.blobs.length} premières ont été gardées` : 'seule la première a été gardée'}.`);
+        } else { const blob = await utils.compressImage(f); if (job !== photoJob) return; add(blob); }
+        drawPhotos();
+      }
+    } catch (e) { if (job === photoJob) notes.push(e.message); }
+    finally { if (job === photoJob) { photoBusy = false; $('#formErr').textContent = notes.join(' '); drawPhotos(); } }
   });
 
   async function persist(data) {
@@ -466,8 +477,8 @@
     let msg = wasEdit ? 'Modifications enregistrées.' : 'Merci ! Ton signalement est en ligne.', failed = 0;
     for (const id of removed) { try { r = await api.removePhoto(r.id, id); replace(r); } catch { failed++; } }   // les photos sont traitées après : un échec ne perd pas le signalement
     for (const blob of blobs) { try { r = await api.addPhoto(r.id, await api.uploadPhoto(blob)); replace(r); } catch (e) { failed++; } }
-    if (blobs.length && failed < blobs.length) msg += blobs.length > 1 ? ' Les photos seront visibles après validation.' : ' La photo sera visible après validation.';
-    if (failed) msg += ` ${failed} photo${failed > 1 ? 's n’ont' : ' n’a'} pas pu être envoyée${failed > 1 ? 's' : ''} ou retirée${failed > 1 ? 's' : ''}.`;
+    if (blobs.length && failed < blobs.length && !isAdmin()) msg += blobs.length > 1 ? ' Les images seront visibles après validation.' : ' L’image sera visible après validation.';
+    if (failed) msg += ` ${failed} image${failed > 1 ? 's n’ont' : ' n’a'} pas pu être envoyée${failed > 1 ? 's' : ''} ou retirée${failed > 1 ? 's' : ''}.`;
     toast(msg); select(r.id);
   }
   const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); clearPhoto(); pickedLatLng = null; showPicked(); };
@@ -476,7 +487,7 @@
     ev.preventDefault();
     const fd = new FormData(ev.target), err = $('#formErr'); err.textContent = '';
     if (fd.get('website')) return;                                                // piège anti-robots
-    if (photoBusy) { err.textContent = 'La photo est en cours de préparation…'; return; }
+    if (photoBusy) { err.textContent = 'Tes fichiers sont en cours de préparation…'; return; }
     if (!editingId && Date.now() - openedAt < 3000) { err.textContent = 'Un instant… réessaie dans quelques secondes.'; return; }
     const v = model.validate({
       title: fd.get('title'), category: fd.get('category'), severity: fd.get('severity'), place: fd.get('place'),
@@ -840,16 +851,34 @@
   const okSrc = src => /^(https:|blob:|data:image\/)/.test(src || '');
   function lbShow(i) {
     const im = lbList[i]; if (!im || !okSrc(im.src)) return;
-    lbIdx = i; $('#bigPhoto').src = im.src; $('#bigPhoto').alt = im.alt || 'Photo';
+    lbZoom(false); lbIdx = i; $('#bigPhoto').src = im.src; $('#bigPhoto').alt = im.alt || 'Photo';
     $('#lbPrev').hidden = i <= 0; $('#lbNext').hidden = i >= lbList.length - 1;     // flèche gauche : s'il y a des photos à gauche ; droite : à droite
     $('#lbCount').hidden = lbList.length < 2; $('#lbCount').textContent = `${i + 1} / ${lbList.length}`;
   }
+  /* Agrandir : un clic sur l'image (ou le bouton +) la grossit 2,5 fois à l'endroit touché ; on la fait ensuite glisser. */
+  function lbZoom(on, cx, cy) {
+    const d = $('#dlgPhoto'), v = $('#lbView'), im = $('#bigPhoto'), b = $('#lbZoom'), was = d.classList.contains('zoomed');
+    const label = on ? 'Réduire' : 'Agrandir'; b.classList.toggle('on', on); b.title = label; b.setAttribute('aria-label', label);
+    if (on === was) return;
+    if (!on) { d.classList.remove('zoomed'); im.style.width = ''; return; }
+    const r = im.getBoundingClientRect(); if (!r.width) return;
+    const fx = cx == null ? .5 : (cx - r.left) / r.width, fy = cy == null ? .5 : (cy - r.top) / r.height, w = r.width * 2.5, h = r.height * 2.5;
+    d.classList.add('zoomed'); im.style.width = Math.round(w) + 'px';
+    v.scrollLeft = fx * w - v.clientWidth / 2; v.scrollTop = fy * h - v.clientHeight / 2;
+  }
+  const lbZoomed = () => $('#dlgPhoto').classList.contains('zoomed');
+  $('#lbZoom').addEventListener('click', () => lbZoom(!lbZoomed()));
+  let lbDrag = null, lbMoved = false;                                       // à la souris : glisser pour se déplacer (au doigt, le défilement du téléphone suffit)
+  $('#lbView').addEventListener('pointerdown', ev => { lbMoved = false; if (ev.pointerType !== 'mouse' || ev.button || !lbZoomed()) return; const v = $('#lbView'); lbDrag = { x: ev.clientX, y: ev.clientY, l: v.scrollLeft, t: v.scrollTop }; ev.preventDefault(); });
+  addEventListener('pointermove', ev => { if (!lbDrag) return; const dx = ev.clientX - lbDrag.x, dy = ev.clientY - lbDrag.y; if (Math.abs(dx) + Math.abs(dy) > 5) lbMoved = true; $('#lbView').scrollLeft = lbDrag.l - dx; $('#lbView').scrollTop = lbDrag.t - dy; });
+  addEventListener('pointerup', () => { lbDrag = null; });
+  $('#bigPhoto').addEventListener('click', ev => { if (lbMoved) { lbMoved = false; return; } lbZoom(!lbZoomed(), ev.clientX, ev.clientY); });
   const lbMove = d => { if ($('#dlgPhoto').open && lbList[lbIdx + d]) lbShow(lbIdx + d); };
   document.addEventListener('click', ev => {
-    const im = ev.target.closest && ev.target.closest('img.photo, .photo-item img');
+    const im = ev.target.closest && ev.target.closest('img.photo, .photo-item img, img.pg-img');
     if (!im || !okSrc(im.src)) return;
-    const box = im.closest('.gallery, .ai-thumbs');
-    lbList = box ? [...box.querySelectorAll('img.photo')].filter(x => okSrc(x.src)) : [im];
+    const box = im.closest('.gallery, .ai-thumbs, .photo-grid');
+    lbList = box ? [...box.querySelectorAll('img.photo, img.pg-img')].filter(x => okSrc(x.src)) : [im];
     lbShow(Math.max(0, lbList.indexOf(im)));
     $('#dlgPhoto').showModal();
   });
@@ -857,9 +886,9 @@
   $('#lbNext').addEventListener('click', () => lbMove(1));
   $('#dlgPhoto').addEventListener('keydown', ev => { if (ev.key === 'ArrowLeft') { lbMove(-1); ev.preventDefault(); } else if (ev.key === 'ArrowRight') { lbMove(1); ev.preventDefault(); } });
   let lbX = null;   // balayage au doigt
-  $('#dlgPhoto').addEventListener('touchstart', ev => { lbX = ev.touches[0].clientX; }, { passive: true });
+  $('#dlgPhoto').addEventListener('touchstart', ev => { lbX = lbZoomed() || ev.touches.length > 1 ? null : ev.touches[0].clientX; }, { passive: true });
   $('#dlgPhoto').addEventListener('touchend', ev => { if (lbX == null) return; const dx = ev.changedTouches[0].clientX - lbX; lbX = null; if (Math.abs(dx) > 50) lbMove(dx < 0 ? 1 : -1); }, { passive: true });
-  $('#dlgPhoto').addEventListener('close', () => { $('#bigPhoto').removeAttribute('src'); lbList = []; });
+  $('#dlgPhoto').addEventListener('close', () => { lbZoom(false); $('#bigPhoto').removeAttribute('src'); lbList = []; });
 
   /* ========= Pages légales en fenêtre par-dessus le site ========= */
   const LEGAL_OK = /^legal\/(mentions-legales|confidentialite|cgu|cookies)\.html$/;
@@ -891,7 +920,7 @@
   const meter = l => `<div class="meter l${l}"><i class="on"></i><i${l >= 2 ? ' class="on"' : ''}></i><i${l >= 3 ? ' class="on"' : ''}></i></div>`;
   const HELP = [
     { t: 'Signale en 20 secondes', html: `<div class="help-art steps3"><div><b>1</b><span>Ajoute une photo et le lieu</span></div><div><b>2</b><span>Dis ce qui est dégradé</span></div><div><b>3</b><span>Envoie, c’est en ligne</span></div></div>
-      <p>Pas besoin de compte, pas d’attente : ton signalement est visible tout de suite par tout le monde. Tu peux ajouter jusqu’à 4 photos : elles apparaissent après un contrôle rapide par un administrateur.</p>` },
+      <p>Pas besoin de compte, pas d’attente : ton signalement est visible tout de suite par tout le monde. Tu peux ajouter jusqu’à 4 photos, ou un PDF : les images apparaissent après un contrôle rapide par un administrateur.</p>` },
     { t: 'Deux pouces pour confirmer', html: `<div class="help-art"><div class="votes demo"><span class="vote up" aria-hidden="true">${ico.up}<span>Toujours dégradé</span></span><span class="vote down" aria-hidden="true">${ico.down}<span>Réparé ou faux</span></span></div></div>
       <p><b>Toujours dégradé</b> : tu as vu le problème, il est encore là.<br><b>Réparé ou faux</b> : c’est réglé, ou le signalement est une erreur.</p><p>Un seul avis par personne, que tu peux changer à tout moment. Si quelqu’un a déjà signalé le même problème, confirme-le au lieu d’en créer un deuxième.</p>` },
     { t: 'L’indice de confiance', html: `<div class="help-art trusts"><div>${meter(1)}<span>À confirmer</span></div><div>${meter(2)}<span>Confirmé</span></div><div>${meter(3)}<span>Très fiable</span></div></div>

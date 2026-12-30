@@ -625,3 +625,17 @@ dialog>.dlg{margin:14px 0;padding-top:10px;padding-bottom:10px;max-height:calc(1
 .pw-eye:hover,.pw-eye.on{opacity:1}
 .pw-eye svg{width:22px;height:22px}
 .pw-eye.on .bar-off{display:none}
+
+/* Photo ou page de PDF en plus grand */
+.pg-item img{cursor:zoom-in}
+.lb-view{display:block}
+.lb-view img{cursor:zoom-in}
+.dlg-photo.zoomed{width:calc(100vw - 24px);height:calc(100vh - 24px);height:calc(100dvh - 24px)}
+.zoomed .lb-view{width:100%;height:100%;overflow:auto;background:#111;display:flex;overscroll-behavior:contain;scrollbar-width:thin}
+.zoomed .lb-view img{flex:none;margin:auto;max-width:none;max-height:none;cursor:grab;user-select:none}
+.zoomed .lb-view img:active{cursor:grabbing}
+.lb-zoom{position:absolute;right:12px;bottom:12px;z-index:2;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.4);background:rgba(0,0,0,.55);color:#fff;cursor:pointer;padding:0}
+.lb-zoom:hover{background:rgba(0,0,0,.75)}
+.lb-zoom::before,.lb-zoom::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:3px;margin:-1.5px 0 0 -9px;border-radius:2px;background:currentColor}
+.lb-zoom::after{transform:rotate(90deg)}
+.lb-zoom.on::after{display:none}

@@ -35,7 +35,7 @@
 <link rel="preconnect" href="https://tile.openstreetmap.org">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=35">
+<link rel="stylesheet" href="assets/css/style.css?v=36">
 </head>
 <body>
 
@@ -103,12 +103,12 @@
     <h2 id="formTitle" tabindex="-1">Signaler un problème</h2>
     <p class="lead" id="formLead">Pas besoin de compte. Ton signalement est visible tout de suite par tout le monde.</p>
     <div class="field">
-      <label for="fPhoto">Photos (facultatif, 4 maximum)</label>
+      <label for="fPhoto">Photos ou PDF (facultatif, 4 images maximum)</label>
       <div class="photo-row">
-        <input id="fPhoto" type="file" accept="image/*" multiple class="file">
+        <input id="fPhoto" type="file" accept="image/*,application/pdf" multiple class="file">
       </div>
       <div id="photoGrid" class="photo-grid" aria-live="polite"></div>
-      <p class="hint">Pas de visage, de plaque d'immatriculation ni de personne reconnaissable. Tes photos seront visibles par tous après un contrôle rapide par un administrateur ; elles sont réduites et leurs données cachées (GPS, appareil) sont supprimées.</p>
+      <p class="hint">Pas de visage, de plaque d'immatriculation ni de personne reconnaissable. Tes photos seront visibles par tous après un contrôle rapide par un administrateur ; elles sont réduites et leurs données cachées (GPS, appareil) sont supprimées. Un PDF est transformé en images, une par page.</p>
     </div>
     <div class="field">
       <label>Position sur la carte</label>
@@ -286,7 +286,8 @@
 <dialog id="dlgPhoto" class="dlg-photo" aria-label="Photo en grand">
   <button class="legal-x" type="button" data-close aria-label="Fermer">×</button>
   <button class="lb-nav lb-prev" id="lbPrev" type="button" aria-label="Photo précédente" hidden></button>
-  <img id="bigPhoto" alt="Photo du problème signalé" referrerpolicy="no-referrer">
+  <div class="lb-view" id="lbView"><img id="bigPhoto" alt="Photo du problème signalé" referrerpolicy="no-referrer"></div>
+  <button class="lb-zoom" id="lbZoom" type="button" aria-label="Agrandir" title="Agrandir"></button>
   <button class="lb-nav lb-next" id="lbNext" type="button" aria-label="Photo suivante" hidden></button>
   <span class="lb-count" id="lbCount" aria-live="polite" hidden></span>
 </dialog>
