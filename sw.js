@@ -1,10 +1,10 @@
 'use strict';
 /* Service worker : permet d'installer le site sur l'écran d'accueil et de l'ouvrir même sans réseau.
    Seul le contenu du site lui-même est mis en cache (jamais la base de données ni les tuiles de carte). */
-const CACHE = 'pith-v37';
-const SHELL = ['./', 'index.html', 'assets/css/style.css?v=37', 'assets/css/fonts.css', 'assets/vendor/leaflet/leaflet.css',
+const CACHE = 'pith-v38';
+const SHELL = ['./', 'index.html', 'assets/css/style.css?v=38', 'assets/css/fonts.css', 'assets/vendor/leaflet/leaflet.css',
   'assets/vendor/leaflet/leaflet.js', 'assets/vendor/supabase/supabase.js', 'assets/js/config.js', 'assets/js/utils.js', 'assets/js/model.js', 'assets/js/api-local.js',
-  'assets/js/api-supabase.js', 'assets/js/captcha.js', 'assets/js/theme.js', 'assets/js/api.js', 'assets/js/app.js', 'assets/img/logo.svg?v=4', 'assets/img/logo-dark.svg?v=4'];
+  'assets/js/api-supabase.js', 'assets/js/captcha.js', 'assets/js/theme.js', 'assets/js/api.js', 'assets/js/maptools.js', 'assets/js/docs.js', 'assets/js/export.js', 'assets/js/app.js', 'assets/img/logo.svg?v=4', 'assets/img/logo-dark.svg?v=4'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

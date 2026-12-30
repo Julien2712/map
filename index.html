@@ -21,7 +21,7 @@
 
 <!-- Sécurité : tout vient du site lui-même (sauf les tuiles de la carte et la base de données).
      Aucun script, style ou gestionnaire d'événement « inline » n'est autorisé. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://ipimmvqrzcrenptanoks.supabase.co; font-src 'self'; connect-src 'self' https://ipimmvqrzcrenptanoks.supabase.co https://data.geopf.fr https://api-adresse.data.gouv.fr; frame-src https://challenges.cloudflare.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://data.geopf.fr https://ipimmvqrzcrenptanoks.supabase.co; font-src 'self'; connect-src 'self' https://ipimmvqrzcrenptanoks.supabase.co https://data.geopf.fr https://api-adresse.data.gouv.fr; frame-src https://challenges.cloudflare.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 
 <meta name="theme-color" id="metaTheme" content="#2f4a3a" media="(prefers-color-scheme: light)">
@@ -35,7 +35,7 @@
 <link rel="preconnect" href="https://tile.openstreetmap.org">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=37">
+<link rel="stylesheet" href="assets/css/style.css?v=38">
 </head>
 <body>
 
@@ -47,6 +47,7 @@
     <img class="logo logo-dark" src="assets/img/logo-dark.svg?v=4" width="44" height="44" alt="">
     <div><b>Pithiviers</b><small>Signalements de la ville · 45300</small></div>
   </div>
+  <nav class="tabs-main" id="tabs" aria-label="Onglets"></nav>
   <button class="btn primary" id="btnAdd" type="button"><span aria-hidden="true">＋</span><span class="lbl">Signaler un problème</span></button>
   <button class="btn icon" id="btnHelp" type="button" aria-label="Comment ça marche" title="Comment ça marche"><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.500"/><path d="M7.800 8a2.300 2.300 0 114 1.500c-.8.800-1.800 1.200-1.800 2.500M10 14.300v.1"/></svg></button>
   <button class="btn icon" id="btnAdminOpen" type="button" aria-label="Administration" title="Administration" hidden><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.500l6 2.200v4.600c0 3.700-2.500 6.600-6 8.200-3.500-1.600-6-4.500-6-8.200V4.700z"/><path d="M7.500 10l1.800 1.800 3.200-3.600"/></svg></button>
@@ -58,12 +59,14 @@
     <div class="sheet-top" id="sheetTop">
     <div class="grabber" aria-hidden="true"><span></span></div>
     <div class="head-row">
-      <div><h2>Signalements</h2><p class="sub"><span id="count"></span><button class="linkbtn" id="btnReset" type="button" hidden>Effacer les filtres</button></p></div>
+      <div><h2 id="listTitle">Signalements</h2><p class="sub"><span id="count"></span><button class="linkbtn" id="btnReset" type="button" hidden>Effacer les filtres</button></p></div>
       <div class="head-btns">
+        <button class="btn small" id="btnList" type="button" title="Liste résumée, du plus important au moins important">Liste</button>
         <button class="btn small" id="btnLocate" type="button">Autour de moi</button>
       </div>
     </div>
     </div>
+    <div class="seg sub-tabs" id="subTabs" role="group" aria-label="Quels projets" hidden><button type="button" data-sub="" aria-pressed="true">Tous</button><button type="button" data-sub="projet_muni" aria-pressed="false">Municipaux</button><button type="button" data-sub="projet_prive" aria-pressed="false">Privés</button></div>
     <div class="strip three" id="strip" role="group" aria-label="Filtrer par gravité"></div>
     <div class="search-wrap"><svg class="ico s-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2L17 17"/></svg>
       <input class="search" id="search" type="search" placeholder="Rechercher une rue, un problème…" aria-label="Rechercher" maxlength="60" autocomplete="off"></div>
@@ -71,7 +74,7 @@
       <label class="sortrow" for="sort"><span>Trier</span><select id="sort" aria-label="Ordre d'affichage"></select></label>
       <span id="mineSlot"></span>
     </div>
-    <div class="flabel">Type de problème</div>
+    <div class="flabel" id="catLabel">Type de problème</div>
     <div class="chips" id="chips" role="group" aria-label="Filtrer par type de problème"></div>
   </div>
   <div class="panel-body" id="list"></div>
@@ -90,6 +93,12 @@
   <button class="btn small" id="cancelPick" type="button">Annuler</button>
 </div>
 
+<!-- Dessin et mesures sur la carte -->
+<div class="float drawbar" id="drawBar" role="status" hidden>
+  <span id="drawTxt"></span>
+  <div><button class="btn small" id="drawUndo" type="button">Effacer le dernier point</button><button class="btn small primary" id="drawOk" type="button">Terminer</button><button class="btn small" id="drawNo" type="button">Annuler</button></div>
+</div>
+
 <div class="float notice" id="notice" role="region" aria-label="Information sur le stockage" hidden>
   <p>Ce site n'utilise <b>aucun traceur publicitaire ni statistique</b>. Il garde seulement sur ton appareil ce qui est nécessaire à son fonctionnement (ta session, pour retrouver tes signalements et voter une seule fois). <a href="legal/cookies.html">En savoir plus</a></p>
   <button class="btn small primary" id="noticeOk" type="button">J'ai compris</button>
@@ -102,6 +111,7 @@
   <form id="form" class="dlg" autocomplete="off" novalidate>
     <h2 id="formTitle" tabindex="-1">Signaler un problème</h2>
     <p class="lead" id="formLead">Pas besoin de compte. Ton signalement est visible tout de suite par tout le monde.</p>
+    <div class="field" id="fDomBox" hidden><label for="fDomain">Projet</label><select id="fDomain"><option value="projet_muni">Projet municipal</option><option value="projet_prive">Projet privé</option></select></div>
     <div class="field">
       <label for="fPhoto">Photos ou PDF (facultatif, 4 images maximum)</label>
       <div class="photo-row">
@@ -114,18 +124,21 @@
       <label>Position sur la carte</label>
       <div class="pick-row">
         <button class="btn small" id="gpsBtn" type="button">Ma position</button>
-        <button class="btn small" id="pickBtn" type="button">Choisir sur la carte</button>
+        <button class="btn small" id="pickBtn" type="button">Un point</button>
+        <button class="btn small" id="lineBtn" type="button">Une ligne</button>
+        <button class="btn small" id="areaBtn" type="button">Une zone</button>
         <span class="hint" id="pickInfo">Aucune position choisie</span>
       </div>
     </div>
-    <div class="field"><label for="fTitle">Qu'est-ce qui est dégradé ?</label><input id="fTitle" name="title" maxlength="80" placeholder="Trottoir cassé, lampadaire éteint…" required></div>
+    <div class="field"><label for="fTitle" id="fTitleLbl">Qu'est-ce qui est dégradé ?</label><input id="fTitle" name="title" maxlength="80" placeholder="Trottoir cassé, lampadaire éteint…" required></div>
     <div class="row">
-      <div class="field"><label for="fCat">Type de problème</label><select id="fCat" name="category"></select></div>
-      <div class="field"><label for="fSev">Gravité</label><select id="fSev" name="severity" required></select></div>
+      <div class="field"><label for="fCat" id="fCatLbl">Type de problème</label><select id="fCat" name="category"></select></div>
+      <div class="field"><label for="fSev" id="fSevLbl">Gravité</label><select id="fSev" name="severity" required></select></div>
     </div>
     <div class="field"><label for="fPlace">Lieu ou repère</label><input id="fPlace" name="place" maxlength="80" placeholder="Rue de la République, devant le n°12" required></div>
     <div class="field"><label for="fDesc">Détails (facultatif)</label><textarea id="fDesc" name="description" maxlength="500" placeholder="Depuis quand ? Qu'est-ce qui est dangereux ?"></textarea></div>
-    <p class="hint">Ne mets ni nom de personne, ni numéro de téléphone, ni plaque d'immatriculation. Le signalement est public.</p>
+    <div id="critBox"></div>
+    <p class="hint" id="fPublic">Ne mets ni nom de personne, ni numéro de téléphone, ni plaque d'immatriculation. La fiche est publique.</p>
     <div class="hp" aria-hidden="true"><label>Ne pas remplir<input name="website" tabindex="-1" autocomplete="off"></label></div>
     <p class="err" id="formErr" role="alert"></p>
     <div class="actions">
@@ -282,6 +295,46 @@
   </div>
 </dialog>
 
+<!-- Aperçu d'un document joint -->
+<dialog id="dlgDoc" class="dlg-doc" aria-labelledby="docName">
+  <div class="doc-bar"><b id="docName"></b>
+    <button class="doc-t" id="docOut" type="button" aria-label="Réduire">−</button><span id="docZoom">100 %</span><button class="doc-t" id="docIn" type="button" aria-label="Agrandir">+</button>
+    <button class="btn small" id="docDl" type="button">Télécharger</button>
+    <button class="legal-x" type="button" data-close aria-label="Fermer">×</button></div>
+  <p class="doc-note" id="docNote" hidden>Aperçu simplifié : la mise en page peut être un peu différente de l'original.</p>
+  <div class="doc-body" id="docBody" tabindex="0"></div>
+</dialog>
+
+<!-- Envoyer la fiche par e-mail -->
+<dialog id="dlgMail" aria-labelledby="mailTitle">
+  <div class="dlg">
+    <h2 id="mailTitle">Envoyer par e‑mail</h2>
+    <p class="lead" id="mPdf"></p>
+    <div class="field"><label for="mTo">À (facultatif, tu peux le remplir ensuite)</label><input id="mTo" type="text" inputmode="email" autocomplete="off" maxlength="500" placeholder="nom@exemple.fr"></div>
+    <div class="field"><label for="mSub">Objet</label><input id="mSub" maxlength="200"></div>
+    <div class="field"><label for="mBody">Message</label><textarea id="mBody" class="tall" maxlength="1200"></textarea></div>
+    <p class="err" id="mErr" role="alert"></p>
+    <div class="mail-btns">
+      <button class="btn primary" type="button" id="mShare" data-mail="share" hidden>Partager avec le PDF joint</button>
+      <button class="btn" type="button" data-mail="eml">Brouillon Outlook ou Thunderbird, PDF déjà joint</button>
+      <button class="btn" type="button" data-mail="mailto">Ma messagerie habituelle, PDF à joindre</button>
+    </div>
+    <p class="hint">Un site ne peut pas joindre lui-même un fichier dans Gmail ou une autre messagerie : dans ce cas, le PDF est téléchargé et tu l'ajoutes au message.</p>
+    <div class="actions"><button class="btn ghost" type="button" data-close>Fermer</button></div>
+  </div>
+</dialog>
+
+<!-- Liste résumée de l'onglet -->
+<dialog id="dlgList" aria-labelledby="lsTitle">
+  <div class="dlg">
+    <h2 id="lsTitle">Liste résumée</h2>
+    <p class="lead" id="lsLead"></p>
+    <div class="actions left"><button class="btn small primary" type="button" id="lsPdf">Enregistrer en PDF</button><button class="btn small" type="button" id="lsCsv">Tableur (Excel)</button></div>
+    <div class="ls-rows" id="lsRows"></div>
+    <div class="actions"><button class="btn" type="button" data-close>Fermer</button></div>
+  </div>
+</dialog>
+
 <!-- Aide au premier lancement -->
 <dialog id="dlgBig" class="dlg-big" aria-label="Signalement en grand"></dialog>
 
@@ -332,16 +385,21 @@
   <div class="dlg">
     <h2 id="adminTitle">Administration</h2>
     <p class="lead">Tu vois tout et tu peux tout gérer.</p>
-    <h3 class="sect">Statistiques</h3>
+    <h3 class="sect" id="admStatTitle">Statistiques</h3>
     <div id="adminStats" class="stats"></div>
     <div class="actions left"><button class="btn small" type="button" id="btnCsv">Exporter en CSV</button><button class="btn small" type="button" id="btnPrint">Imprimer la liste</button><button class="btn small" type="button" id="btnAddr">Récupérer les adresses manquantes</button></div>
     <h3 class="sect">Photos à valider <span class="hint" id="admPhotoCount"></span></h3>
     <div class="admin-list" id="adminPhotos"></div>
     <h3 class="sect">À examiner <span class="hint" id="admFlagCount"></span></h3>
     <div class="admin-list" id="adminFlagged"></div>
-    <h3 class="sect">Tous les signalements</h3>
+    <h3 class="sect" id="admAllTitle">Toutes les fiches</h3>
     <label class="sortrow admsort" for="admSort"><span>Trier par</span><select id="admSort" aria-label="Trier les signalements"></select></label>
     <div class="admin-list" id="adminAll"></div>
+    <h3 class="sect">Accès à l'onglet Projets</h3>
+    <p class="hint">Les projets sont invisibles pour tout le monde, sauf pour les administrateurs et les personnes invitées ici. Une personne invitée doit créer un compte avec cette adresse e-mail. Avec « Lecture et modification », elle peut aussi remplir les critères et les documents des bâtiments.</p>
+    <form id="accessForm" class="access" autocomplete="off" novalidate><input id="acMail" type="email" maxlength="254" placeholder="adresse@exemple.fr" aria-label="E-mail de la personne à inviter"><select id="acRight" aria-label="Droits"><option value="0">Lecture</option><option value="1">Lecture et modification</option></select><button class="btn small primary" type="submit">Inviter</button></form>
+    <p class="err" id="acErr" role="alert"></p>
+    <div class="admin-list" id="adminAccess"></div>
     <h3 class="sect">Utilisateurs avec compte</h3>
     <div class="admin-list" id="adminUsers"></div>
     <div class="actions"><button class="btn primary" type="button" data-close>Fermer</button></div>
@@ -357,6 +415,9 @@
 <script src="assets/js/api-supabase.js"></script>
 <script src="assets/js/captcha.js"></script>
 <script src="assets/js/api.js"></script>
+<script src="assets/js/maptools.js"></script>
+<script src="assets/js/docs.js"></script>
+<script src="assets/js/export.js"></script>
 <script src="assets/js/app.js"></script>
 <div id="printSheet" aria-hidden="true"></div>
 </body>

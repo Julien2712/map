@@ -50,6 +50,15 @@ Dans **Administration** :
 ## 8. Nommer un autre administrateur
 Dans **Administration**, rubrique **Utilisateurs avec compte** : à côté de chaque compte, choisis **Administrateur** ou **Utilisateur** dans la liste déroulante. Ne donne ce rôle qu'à des personnes de confiance : un administrateur peut tout voir et tout modifier.
 
+## 8 bis. Onglets, bâtiments et projets
+- **Bâtiments municipaux** : tout le monde peut ajouter une fiche et lire les critères. Seuls toi et les personnes invitées en modification peuvent les remplir.
+- **Bâtiments privés** : une fiche ajoutée par un visiteur reste cachée jusqu'à ton accord (Administration > « À examiner » > Accepter). Les critères ne sont visibles que par l'équipe.
+- **Projets** : invisible pour le public. Administration > « Accès à l'onglet Projets » : saisis l'e-mail, choisis Lecture ou Lecture et modification, puis Inviter. La personne crée ensuite un compte avec la même adresse. « Retirer » coupe l'accès tout de suite.
+- **Documents** : dans une fiche, « Ajouter des documents ». Ils restent internes ; l'œil les rend visibles par tous.
+- **Critères** : pendant l'ajout ou la modification d'une fiche, « Remplir avec le cadastre » donne le numéro et la surface de la parcelle.
+- **Liste** (en haut du panneau) : résumé de l'onglet affiché, du plus important au moins important, en PDF ou en tableur.
+- Les fiches de bâtiments et de projets ne sont jamais supprimées automatiquement.
+
 ## 9. Bonnes pratiques
 - Valider les photos au moins une fois par semaine : sans cela, les auteurs voient leur photo « en attente » mais pas le public.
 - Ne jamais communiquer son mot de passe. Le site n'envoie jamais de message te le demandant.

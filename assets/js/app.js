@@ -2,15 +2,25 @@
 /* Interface : carte, liste, fiche, votes, doublons, comptes et administration.
    Règle d'or : tout texte venant d'un utilisateur passe par esc() avant d'entrer dans le HTML. */
 (() => {
-  const { config, cats, severities, utils, model, api } = Pith;
+  const { config, domains, tabs, criteria, severities, sevOf, catOf, tone, geo, docs, output, utils, model, api } = Pith;
   const { $, esc, toast, isUuid, ago } = utils;
 
-  let reports = [], myIds = new Set(), myVotes = new Map(), myFlags = new Set(), user = { id: '', anonymous: true, email: null, role: null };
+  let reports = [], myIds = new Set(), myVotes = new Map(), myFlags = new Set(), user = { id: '', anonymous: true, email: null, role: null, level: 0 };
   let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, pickedAddress = null, geoKey = '', autoPlace = '', openedAt = 0, editingId = null, pending = null, busy = false;
   const MAX_PHOTOS = 4;
   let newPhotos = [], keptPhotos = [], photoBusy = false;          // photos à envoyer / déjà en ligne (modification)
   const filter = { cats: new Set(), sev: null, mine: false, q: '', sort: 'prio' };
   const isAdmin = () => user.role === 'admin';
+  let tab = 'voirie', sub = '';                                          // onglet affiché ; dans « Projets » : municipaux, privés, ou les deux ('')
+  let pickedGeom = null, drawing = false, formDomain = 'voirie';
+  const sheets = new Map();                                              // critères et documents des fiches déjà ouvertes
+  const team = d => !!domains[d].team;                                   // onglet réservé aux personnes invitées
+  const isTeamUser = () => user.level === 2;                             // peut remplir les critères et gérer les documents (vérifié par la base)
+  const canEdit = r => team(r.domain) ? isTeamUser() : myIds.has(r.id) || isAdmin();
+  const curDomain = () => tab === 'projets' ? sub || 'projet_muni' : tab;
+  const inTab = r => tabs[tab].domains.includes(r.domain) && (tab !== 'projets' || !sub || r.domain === sub);
+  const catClass = r => 'cat-' + tone(r.domain, r.category);
+  const plural = (n, w) => `${n} ${w}${n > 1 && !/[sx]$/.test(w) ? 's' : ''}`;
 
   /* ========= Icônes (SVG simples) ========= */
   const svg = (d, extra = '') => `<svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}${extra}</svg>`;
@@ -18,26 +28,25 @@
   const ico = {
     cal: svg('<rect x="3" y="4.500" width="14" height="12" rx="2"/><path d="M3 8.500h14M7 3v3M13 3v3"/>'),
     pin: svg('<path d="M10 17.500s-5.500-5-5.500-9a5.500 5.500 0 0111 0c0 4-5.500 9-5.500 9z"/><circle cx="10" cy="8.500" r="2"/>'),
+    shape: svg('<path d="M4 6.500l7-2.500 5.500 5L13 16H5z"/>'),
+    file: svg('<path d="M5 2.500h6.500L16 7v9.500a1 1 0 01-1 1H5a1 1 0 01-1-1v-13a1 1 0 011-1z"/><path d="M11.500 2.500V7H16"/>'),
     up: svg(thumb),
     down: svg(`<g transform="rotate(180 10 10)">${thumb}</g>`)
   };
 
   /* ========= Carte ========= */
   const map = L.map('map', {
-    center: config.CENTER, zoom: 15, minZoom: 12, maxZoom: 21,
+    center: config.CENTER, zoom: 15, minZoom: 12, maxZoom: 22,
     maxBounds: config.BOUNDS.pad(0.2), maxBoundsViscosity: 0.9, zoomControl: false, attributionControl: false
   });
   L.control.attribution({ prefix: false, position: 'bottomright' }).addTo(map);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxNativeZoom: 19, maxZoom: 21,                                       // OpenStreetMap s'arrête à 19 : au-delà, les images de 19 sont agrandies (aucune requête en plus)
-    attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'
-  }).addTo(map);
+  const tools = Pith.mapTools(map);                                      // fonds de carte, cadastre, zoom, mesures, dessin
   const layer = L.layerGroup().addTo(map);
   const meLayer = L.layerGroup().addTo(map);
 
   const pinIcon = (r, active) => L.divIcon({
-    className: `pin cat-${r.category}` + (active ? ' active' : '') + (r.status === 'resolved' ? ' resolved' : ''),
-    html: `<span class="cat-${r.category}"></span>` + (r.severity === 3 && r.status === 'open' ? '<i class="pulse"></i>' : ''),
+    className: `pin ${catClass(r)}` + (active ? ' active' : '') + (r.status === 'resolved' ? ' resolved' : ''),
+    html: `<span class="${catClass(r)}"></span>` + (r.severity === 3 && r.status === 'open' ? '<i class="pulse"></i>' : ''),
     iconSize: [30, 30], iconAnchor: [15, 28]
   });
 
@@ -66,59 +75,64 @@
   };
   const sortOptions = sel => Object.entries(SORT_LABELS).map(([k, l]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
 
-  const canSee = r => !r.hidden || isAdmin() || myIds.has(r.id);           // masqué : seulement son auteur et les admins
+  const canSee = r => team(r.domain) || !r.hidden || isAdmin() || myIds.has(r.id);           // masqué : seulement son auteur et les admins
   function visible(ignoreSeverity = false) {
     const q = filter.q.toLowerCase();
     return reports
-      .filter(r => (filter.mine && myIds.has(r.id)) || (!r.hidden && r.status !== 'resolved'))   // « Mes signalements » montre aussi les miens réparés ou masqués
+      .filter(inTab)
+      .filter(r => team(r.domain) || (r.domain !== 'voirie' && !r.hidden) || (filter.mine && myIds.has(r.id)) || (!r.hidden && r.status !== 'resolved'))   // « Mes signalements » montre aussi les miens réparés ou masqués
       .filter(r => !filter.cats.size || filter.cats.has(r.category))
       .filter(r => !filter.mine || myIds.has(r.id))
-      .filter(r => !q || (r.title + ' ' + r.place + ' ' + (r.address || '') + ' ' + cats[r.category].label + ' ' + r.description).toLowerCase().includes(q))
+      .filter(r => !q || (r.title + ' ' + r.place + ' ' + (r.address || '') + ' ' + catOf(r).label + ' ' + r.description).toLowerCase().includes(q))
       .filter(r => ignoreSeverity || !filter.sev || r.severity === filter.sev)
       .sort(SORTS[filter.sort] || byPriority);
   }
 
   /* ========= Rendu ========= */
   function renderChips() {
-    $('#chips').innerHTML = Object.entries(cats).map(([k, c]) =>
-      `<button type="button" class="chip cat-${k}" data-cat="${k}" aria-pressed="${filter.cats.has(k)}"><i></i>${esc(c.label)}</button>`).join('')
+    $('#chips').innerHTML = Object.entries(domains[curDomain()].cats).map(([k, c]) =>
+      `<button type="button" class="chip cat-${tone(curDomain(), k)}" data-cat="${k}" aria-pressed="${filter.cats.has(k)}"><i></i>${esc(c.label)}</button>`).join('')
 ;
     $('#mineSlot').innerHTML = `<button type="button" class="chip tog" data-tog="mine" aria-pressed="${filter.mine}">Mes signalements</button>`;
     $('#btnReset').hidden = !(filter.cats.size || filter.sev || filter.mine || filter.q);
   }
-  /* Listes du formulaire : fixes, remplies une seule fois. */
-  $('#fCat').innerHTML = '<option value="" disabled selected>Choisir…</option>' + Object.entries(cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
-  $('#fSev').innerHTML = '<option value="" disabled selected>Choisir…</option>'
-    + Object.entries(severities).map(([k, s]) => `<option value="${k}">${esc(s.label)} · ${esc(s.hint)}</option>`).join('');
-
   function renderStrip() {
     const base = visible(true);
-    $('#strip').innerHTML = Object.entries(severities).map(([k, s]) => {
-      const n = base.filter(r => r.severity === Number(k)).length;
-      return `<button type="button" class="day" data-sev="${k}" aria-pressed="${filter.sev === Number(k)}" aria-label="${esc(s.label)} : ${n} signalement${n > 1 ? 's' : ''}">
+    $('#strip').innerHTML = Object.keys(severities).map(k => {
+      const s = sevOf(curDomain(), k), n = base.filter(r => r.severity === Number(k)).length;
+      return `<button type="button" class="day" data-sev="${k}" aria-pressed="${filter.sev === Number(k)}" aria-label="${esc(s.label)} : ${plural(n, domains[curDomain()].one)}">
         <span>${esc(s.label)}</span><b>${n}</b><i class="dots">${'<u class="sev"></u>'.repeat(Number(k))}</i></button>`;
     }).join('');
   }
 
   const purgeIn = r => { const t = r.resolvedAt ? new Date(r.resolvedAt).getTime() : NaN; return isNaN(t) ? 24 : Math.max(1, Math.ceil((t + 864e5 - Date.now()) / 36e5)); };
   const sevTag = r => r.hidden ? '<span class="state-tag">Masqué</span>' : r.status === 'resolved'
-    ? '<span class="state-tag">Réparé</span>'
-    : `<span class="sev-tag sev-${r.severity}">${esc(severities[r.severity].label)}</span>`;
+    ? `<span class="state-tag">${esc(domains[r.domain].done)}</span>`
+    : `<span class="sev-tag sev-${r.severity}">${esc(sevOf(r.domain, r.severity).label)}</span>`;
+  const progWord = r => r.domain === 'voirie' ? 'Pris en charge' : 'En cours';
 
+  function emptyText() {
+    if (tab !== 'voirie' && !api.ready()) return isAdmin() ? 'Pour activer cet onglet, lance le fichier « A-LANCER.sql » dans Supabase, puis recharge la page.' : 'Cet onglet arrive bientôt.';
+    if (filter.mine && !myIds.size) return 'Tu n’as pas encore de signalement sur cet appareil.<br>Un problème près de chez toi ? Signale-le !';
+    if (filter.cats.size || filter.sev || filter.mine || filter.q) return 'Rien ne correspond à ces filtres.';
+    return tab === 'voirie' ? 'Aucun signalement ne correspond.<br>Un problème près de chez toi ? Signale-le !' : tab === 'projets' ? (isTeamUser() ? 'Aucun projet pour le moment.<br>Ajoute le premier avec le bouton ＋ en haut.' : 'Aucun projet pour le moment.') : 'Aucun bâtiment pour le moment.<br>Ajoute le premier avec le bouton ＋ en haut.';
+  }
   function renderList() {
     const list = visible(), n = list.length;
-    $('#count').textContent = `${n} signalement${n > 1 ? 's' : ''}${filter.mine ? '' : ' ouvert' + (n > 1 ? 's' : '')}`;
+    $('#count').textContent = plural(n, domains[curDomain()].one) + (tab !== 'voirie' || filter.mine ? '' : ' ouvert' + (n > 1 ? 's' : ''));
+    $('#btnList').disabled = !n;
     $('#list').innerHTML = n ? list.map(r =>
-      `<button type="button" class="evt cat-${r.category}${r.status === 'resolved' ? ' resolved' : ''}" data-id="${esc(r.id)}" aria-current="${r.id === selectedId}">
-        <div class="date-badge"><b>${r.up}</b><span>avis</span></div>
-        <div class="evt-body"><h3>${esc(r.title)}${sevTag(r)}</h3><p>${r.status === 'progress' ? '<b class="prog">Pris en charge</b> · ' : ''}${esc(r.place)} · ${esc(ago(r.createdAt))}</p></div></button>`).join('')
-      : `<div class="empty">${filter.mine && !myIds.size ? 'Tu n’as pas encore de signalement sur cet appareil.' : 'Aucun signalement ne correspond.'}<br>Un problème près de chez toi ? Signale-le !</div>`;
+      `<button type="button" class="evt ${catClass(r)}${r.status === 'resolved' ? ' resolved' : ''}" data-id="${esc(r.id)}" aria-current="${r.id === selectedId}">
+        <div class="date-badge">${team(r.domain) ? `<b>${new Date(r.createdAt).getDate()}</b><span>${esc(new Date(r.createdAt).toLocaleDateString('fr-FR', { month: 'short' }))}</span>` : `<b>${r.up}</b><span>avis</span>`}</div>
+        <div class="evt-body"><h3>${esc(r.title)}${sevTag(r)}</h3><p>${r.status === 'progress' ? `<b class="prog">${progWord(r)}</b> · ` : ''}${esc(r.place)} · ${esc(ago(r.createdAt))}</p></div></button>`).join('')
+      : `<div class="empty">${emptyText()}</div>`;
   }
 
   /* Regroupement des pastilles proches quand on est dézoomé (grille de 46 px) ; la fiche ouverte reste toujours visible. */
   const clusterIcon = (n, sev) => L.divIcon({ className: `cluster sev-${sev}`, html: `<span>${n}</span>`, iconSize: [40, 40], iconAnchor: [20, 20] });
   function renderMarkers() {
     layer.clearLayers();
+    const hit = (r, e) => { if (tools.busy()) return; if (picking) { pickedLatLng = e.latlng; pickedGeom = null; endPick(); } else select(r.id, false); };
     const list = visible(), z = map.getZoom(), cells = new Map(), single = [];
     const open = reports.find(r => r.id === selectedId && canSee(r)); if (open && !list.includes(open)) list.push(open);   // fiche ouverte : son point est toujours sur la carte
     list.forEach(r => {
@@ -127,17 +141,26 @@
       (cells.get(k) || cells.set(k, []).get(k)).push(r);
     });
     cells.forEach(g => g.length === 1 ? single.push(g[0]) : addCluster(g));
-    single.forEach(r => L.marker([r.lat, r.lng], { icon: pinIcon(r, r.id === selectedId), title: r.title, keyboard: true })
-      .on('click', e => { if (picking) { pickedLatLng = e.latlng; endPick(); } else select(r.id, false); }).addTo(layer));
+    single.forEach(r => {
+      if (r.geom) {                                                        // ligne ou zone dessinée à la place du repère
+        const pts = r.geom.pts, on = r.id === selectedId, look = `shape ${catClass(r)}${on ? ' active' : ''}${r.status === 'resolved' ? ' resolved' : ''}`, make = r.geom.type === 'area' ? L.polygon : L.polyline;
+        if (r.geom.type === 'line') L.polyline(pts, { className: 'shape-hit', weight: 22 }).on('click', e => { L.DomEvent.stopPropagation(e); hit(r, e); }).addTo(layer);   // zone de clic plus large que le trait
+        make(pts, { className: look, weight: on ? 6 : 4 }).on('click', e => { L.DomEvent.stopPropagation(e); hit(r, e); }).bindTooltip(document.createTextNode(r.title), { sticky: true, className: 'shape-tip' }).addTo(layer);
+        const px = pts.map(p => map.project(p, z)), size = Math.max(Math.max(...px.map(p => p.x)) - Math.min(...px.map(p => p.x)), Math.max(...px.map(p => p.y)) - Math.min(...px.map(p => p.y)));
+        if (size >= 26) return;                                            // trop petit à ce zoom : on garde aussi le repère
+      }
+      L.marker([r.lat, r.lng], { icon: pinIcon(r, r.id === selectedId), title: r.title, keyboard: true }).on('click', e => hit(r, e)).addTo(layer);
+    });
   }
   function addCluster(g) {
     const lat = g.reduce((a, r) => a + r.lat, 0) / g.length, lng = g.reduce((a, r) => a + r.lng, 0) / g.length;
     const sev = Math.max(...g.map(r => r.status !== 'resolved' ? r.severity : 1));
-    L.marker([lat, lng], { icon: clusterIcon(g.length, sev), title: `${g.length} signalements`, keyboard: true })
+    L.marker([lat, lng], { icon: clusterIcon(g.length, sev), title: plural(g.length, 'fiche'), keyboard: true })
       .on('click', () => {
-        if (picking) { pickedLatLng = L.latLng(lat, lng); return endPick(); }
+        if (tools.busy()) return;
+        if (picking) { pickedLatLng = L.latLng(lat, lng); pickedGeom = null; return endPick(); }
         const b = L.latLngBounds(g.map(r => [r.lat, r.lng]));
-        b.getNorthEast().equals(b.getSouthWest()) ? map.flyTo([lat, lng], Math.min(21, map.getZoom() + 2)) : map.flyToBounds(b, { maxZoom: 18, padding: [70, 70], duration: .5 });
+        b.getNorthEast().equals(b.getSouthWest()) ? map.flyTo([lat, lng], Math.min(map.getMaxZoom(), map.getZoom() + 2)) : map.flyToBounds(b, { maxZoom: 18, padding: [70, 70], duration: .5 });
       }).addTo(layer);
   }
   map.on('zoomend', renderMarkers);
@@ -152,17 +175,41 @@
   /* Statuts : ouvert → pris en charge → réparé (administrateur seulement, vérifié par la base). */
   const STATUS_OF = { resolve: 'resolved', progress: 'progress', reopen: 'open' };
   const statusBtn = (r, attr, extra = '') => r.status === 'progress'
-    ? `<button class="btn small" type="button" ${attr}="reopen"${extra}>Remettre ouvert</button>`
-    : `<button class="btn small" type="button" ${attr}="progress"${extra}>Prendre en charge</button>`;
+    ? `<button class="btn small" type="button" ${attr}="reopen"${extra}>${team(r.domain) ? 'Remettre à venir' : 'Remettre ouvert'}</button>`
+    : `<button class="btn small" type="button" ${attr}="progress"${extra}>${r.domain === 'voirie' ? 'Prendre en charge' : 'Marquer en cours'}</button>`;
+  /* Critères de la fiche (administratif, technique…) */
+  function critHtml(r) {
+    const s = sheets.get(r.id); if (r.domain === 'voirie' || !s) return '';
+    const parts = criteria[r.domain].map(g => {
+      const f = g.fields.filter(x => s.details && s.details[x.k] !== undefined);
+      return f.length ? `<section class="crit"><h3>${esc(g.title)}</h3><dl>${f.map(x => `<div${x.type === 'area' ? ' class="wide"' : ''}><dt>${esc(x.label)}</dt><dd>${esc(model.show(x, s.details[x.k]))}</dd></div>`).join('')}</dl></section>` : '';
+    }).join('');
+    return parts || (isTeamUser() ? '<button class="btn small fill" type="button" data-act="edit">Compléter les critères</button>' : '');
+  }
+  /* Documents joints */
+  function docsHtml(r) {
+    const s = sheets.get(r.id), edit = isTeamUser() && api.ready(); if (!s || (!s.docs.length && !edit)) return '';
+    return `<section class="docs"><h3>Documents${s.docs.length ? ` <span>${s.docs.length}</span>` : ''}</h3>
+      ${s.docs.map(d => `<div class="doc"><button type="button" class="doc-open" data-doc="${esc(d.id)}" title="Voir le document"><i class="ext x-${esc(d.ext.slice(0, 3))}">${esc(d.ext)}</i><span><b>${esc(d.name)}</b><small>${esc(docs.fmtSize(d.size))}${team(r.domain) || !edit ? '' : d.isPublic ? ' · visible par tous' : ' · interne'}</small></span></button>${edit ? `${team(r.domain) ? '' : `<button type="button" class="doc-b" data-docpub="${esc(d.id)}" aria-pressed="${d.isPublic}" title="${d.isPublic ? 'Visible par tous. Toucher pour le garder interne' : 'Interne. Toucher pour le rendre visible par tous'}" aria-label="${d.isPublic ? 'Rendre interne' : 'Rendre visible par tous'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/>${d.isPublic ? '' : '<path d="M4 4l16 16"/>'}</svg></button>`}<button type="button" class="doc-b" data-docdel="${esc(d.id)}" title="Retirer" aria-label="Retirer « ${esc(d.name)} »">×</button>` : ''}</div>`).join('')}
+      ${edit ? `<label class="doc-add">${s.sending ? 'Envoi en cours…' : '＋ Ajouter des documents'}<input type="file" id="docFile" accept=".pdf,.docx,.xlsx,.pptx,.doc,.xls,.ppt" multiple${s.sending ? ' disabled' : ''}></label><p class="hint">PDF, Word, Excel ou PowerPoint, 20 Mo maximum.${team(r.domain) ? '' : ' Un document reste interne tant que tu ne le rends pas visible avec l’œil.'}</p>` : ''}</section>`;
+  }
+  async function loadSheet(id, force) {
+    if (sheets.has(id) && !force) return sheets.get(id);
+    const r = reports.find(x => x.id === id), got = (await api.sheets([id])).get(id) || { details: null, docs: [] };
+    got.details = r && got.details ? model.details(r.domain, got.details) : null; sheets.set(id, got); return got;
+  }
+  function needSheet(id) { loadSheet(id).then(() => { if (selectedId === id) renderCard(); }).catch(e => { sheets.set(id, { details: null, docs: [] }); toast(e.message, 'error'); }); }
+
   function renderCard() {
     const r = reports.find(x => x.id === selectedId && canSee(x));
     const card = $('#card');
     document.body.classList.toggle('has-card', !!r);
     if (!r) { card.innerHTML = ''; if ($('#dlgBig').open) $('#dlgBig').close(); return; }
     const big = $('#dlgBig').open;
-    const c = cats[r.category], conf = model.confidence(r), mine = myIds.has(r.id), v = myVotes.get(r.id) || 0;
-    card.className = `float card cat-${r.category}${r.photos.some(p => p.url) ? ' has-ph' : ''}`;
+    const dom = domains[r.domain], c = catOf(r), conf = model.confidence(r), mine = myIds.has(r.id), v = myVotes.get(r.id) || 0;
+    card.className = `float card ${catClass(r)}${r.photos.some(p => p.url) ? ' has-ph' : ''}`;
     const state = r.hidden ? `<p class="banner-state"><b>Masqué.</b> ${isAdmin() ? 'Seuls son auteur et les administrateurs le voient.' : 'Il est en cours d’examen par un administrateur ; les autres ne le voient plus.'}</p>`
+      : r.domain !== 'voirie' ? (r.status === 'resolved' ? `<p class="banner-state"><b>${esc(dom.done)}.</b> La fiche reste consultable.</p>` : r.status === 'progress' ? '<p class="banner-state prog"><b>En cours.</b></p>' : '')
       : r.status === 'resolved'
       ? `<p class="banner-state">${r.resolvedBy === 'admin' ? 'Marqué comme réparé par l’administration.' : 'Probablement réparé : plusieurs personnes disent que ce n’est plus le cas.'} Il sera supprimé automatiquement dans ${purgeIn(r)} h.</p>`
       : r.status === 'progress' ? '<p class="banner-state prog"><b>Pris en charge.</b> L’administration du site s’en occupe ; il reste affiché jusqu’à la réparation.</p>' : '';
@@ -173,33 +220,59 @@
       <h2>${esc(r.title)}</h2>
       <div class="meta">
         <span>${ico.pin}<span>${esc(r.place)}${r.address ? `<small class="addr">${esc(r.address)}</small>` : ''}</span></span>
-        <span>${ico.cal}<span>Signalé ${esc(ago(r.createdAt))}</span></span>
+        ${r.geom ? `<span>${ico.shape}<span>${esc(geo.describe(r.geom))}</span></span>` : ''}
+        <span>${ico.cal}<span>${r.domain === 'voirie' ? 'Signalé' : 'Ajouté'} ${esc(ago(r.createdAt))}</span></span>
       </div>
       ${state}
       ${gallery(r)}
-      <div class="trust">
-        <div class="trust-head"><span>Indice de confiance</span><b>${esc(r.status === 'resolved' ? (r.resolvedBy === 'admin' ? 'Réparé' : 'Réparé ?') : conf.label)}</b></div>
+      ${team(r.domain) ? '' : `<div class="trust">
+        <div class="trust-head"><span>Indice de confiance</span><b>${esc(r.status === 'resolved' ? (r.resolvedBy === 'admin' ? dom.done : dom.done + ' ?') : conf.label)}</b></div>
         <div class="meter l${conf.level}${r.status === 'resolved' ? ' resolved' : ''}"><i class="on"></i><i${conf.level >= 2 ? ' class="on"' : ''}></i><i${conf.level >= 3 ? ' class="on"' : ''}></i></div>
-      </div>
-      ${r.hidden ? '' : `<div class="votes">
-        <button class="vote up" type="button" data-act="up" aria-pressed="${v === 1}">${ico.up}<span>Toujours dégradé</span><b>${r.up}</b></button>
-        <button class="vote down" type="button" data-act="down" aria-pressed="${v === -1}">${ico.down}<span>Réparé ou faux</span><b>${r.down}</b></button>
+      </div>`}
+      ${r.hidden || team(r.domain) ? '' : `<div class="votes">
+        <button class="vote up" type="button" data-act="up" aria-pressed="${v === 1}">${ico.up}<span>${esc(dom.up)}</span><b>${r.up}</b></button>
+        <button class="vote down" type="button" data-act="down" aria-pressed="${v === -1}">${ico.down}<span>${esc(dom.down)}</span><b>${r.down}</b></button>
       </div>`}
       ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}
+      ${critHtml(r)}
+      ${docsHtml(r)}
       <div class="card-actions">
         <div class="act-group">
           <a class="btn small primary" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/directions?to=${r.lat.toFixed(5)}%2C${r.lng.toFixed(5)}">Itinéraire</a>
           ${r.hidden ? '' : '<button class="btn small" type="button" data-act="share">Partager</button>'}
+          <button class="btn small" type="button" data-act="pdf">Fiche en PDF</button>
+          <button class="btn small" type="button" data-act="mail">Envoyer par e-mail</button>
         </div>
-        ${mine || isAdmin() ? `<div class="act-label">${isAdmin() ? 'Administration' : 'Mon signalement'}</div>
+        ${canEdit(r) ? `<div class="act-label">${isAdmin() ? 'Administration' : team(r.domain) ? 'Gérer le projet' : 'Ma fiche'}</div>
         <div class="act-group">
           <button class="btn small" type="button" data-act="edit">Modifier</button>
-          ${isAdmin() && r.hidden ? '<button class="btn small" type="button" data-act="unhide">Réafficher</button>' : isAdmin() ? `${r.status === 'resolved' ? '' : statusBtn(r, 'data-act')}<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : 'Marquer réparé'}</button><button class="btn small" type="button" data-act="hide">Masquer</button>` : ''}
+          ${isAdmin() && r.hidden ? `<button class="btn small" type="button" data-act="unhide">${r.domain === 'prive' ? 'Rendre visible' : 'Réafficher'}</button>` : isAdmin() || team(r.domain) ? `${r.status === 'resolved' ? '' : statusBtn(r, 'data-act')}<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : esc(dom.doneAct)}</button>${team(r.domain) ? '' : '<button class="btn small" type="button" data-act="hide">Masquer</button>'}` : ''}
           <button class="btn small danger" type="button" data-act="delete">Supprimer</button>
         </div>` : ''}
-        ${!mine && !r.hidden ? `<button class="act-flag" type="button" data-act="flag"${myFlags.has(r.id) ? ' disabled' : ''}>${myFlags.has(r.id) ? '⚑ Abus signalé' : '⚑ Signaler un abus'}</button>` : ''}
+        ${!mine && !r.hidden && !team(r.domain) ? `<button class="act-flag" type="button" data-act="flag"${myFlags.has(r.id) ? ' disabled' : ''}>${myFlags.has(r.id) ? '⚑ Abus signalé' : '⚑ Signaler un abus'}</button>` : ''}
       </div></div>`;
   }
+
+  /* ========= Onglets ========= */
+  function paintTabs() {
+    $('#tabs').innerHTML = Object.entries(tabs).filter(([, t]) => !t.team || user.level >= 1).map(([k, t]) => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}" aria-label="${esc(t.label)}">${t.short ? `<span class="tl">${esc(t.label)}</span><span class="ts">${esc(t.short)}</span>` : esc(t.label)}</button>`).join('');
+    const on = $('#tabs [aria-pressed=true]'), box = $('#tabs'); if (on) box.scrollLeft = on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2;
+    const d = domains[curDomain()], can = (tab === 'voirie' || api.ready()) && (!d.team || isTeamUser());
+    $('#listTitle').textContent = tab === 'voirie' ? 'Signalements' : tabs[tab].label;
+    $('#btnAdd .lbl').textContent = d.add; $('#btnAdd').setAttribute('aria-label', d.add); $('#btnAdd').title = d.add; $('#btnAdd').disabled = !can;
+    $('#search').placeholder = tab === 'voirie' ? 'Rechercher une rue, un problème…' : tab === 'projets' ? 'Rechercher un projet, une rue…' : 'Rechercher un bâtiment, une rue…';
+    $('#strip').setAttribute('aria-label', 'Filtrer par ' + d.sevLabel.toLowerCase()); $('#catLabel').textContent = tab === 'voirie' ? 'Type de problème' : tab === 'projets' ? 'Type de projet' : 'Type de bâtiment';
+    $('#subTabs').hidden = tab !== 'projets'; $('#subTabs').querySelectorAll('[data-sub]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sub === sub)));
+    $('#mineSlot').hidden = tab === 'projets'; layoutSheet();
+  }
+  function showTab(t, keep) {
+    if (!tabs[t] || (tabs[t].team && user.level < 1)) t = 'voirie';
+    tab = t; sub = ''; filter.cats.clear(); filter.sev = null; filter.mine = false; filter.q = ''; $('#search').value = '';
+    if (!keep) { selectedId = null; setHash(null); }
+    paintTabs(); renderChips(); $('#list').scrollTop = 0; if (!keep) render();
+  }
+  $('#tabs').addEventListener('click', ev => { const b = ev.target.closest('[data-tab]'); if (b && b.dataset.tab !== tab) { tools.stop(); showTab(b.dataset.tab); } });
+  $('#subTabs').addEventListener('click', ev => { const b = ev.target.closest('[data-sub]'); if (!b) return; sub = domains[b.dataset.sub] ? b.dataset.sub : ''; filter.cats.clear(); if (selectedId) { selectedId = null; setHash(null); } paintTabs(); renderChips(); render(); });
 
   const render = () => { renderMarkers(); renderStrip(); renderList(); renderCard(); };
 
@@ -209,7 +282,7 @@
   /* Centre un point dans la partie de la carte réellement visible : entre la liste et la fiche sur PC, au-dessus de la fiche (ou de la liste) sur téléphone. */
   function clearArea() {
     const box = map.getContainer().getBoundingClientRect(), rect = s => { const e = $(s), r = e && e.getBoundingClientRect(); return r && r.width && r.height ? r : null; };
-    const card = rect('#card'), panel = rect('.panel'), bar = rect('.topbar');
+    const card = rect('#card'), panel = rect('.panel'), bar = matchMedia('(max-width:760px)').matches ? rect('#tabs') : rect('.topbar');
     let left = box.left, right = box.right, bottom = box.bottom;
     if (matchMedia('(max-width:760px)').matches) bottom = (card || panel || box).top || box.bottom;
     else { if (panel) left = panel.right; if (card) right = card.left; }
@@ -224,8 +297,11 @@
   function select(id, fly = true) {
     selectedId = id; setHash(id);
     const r = reports.find(x => x.id === id);
-    render();
+    if (r && !inTab(r)) { showTab(Object.keys(tabs).find(t => tabs[t].domains.includes(r.domain)), true); }
+    tools.parcelOff(); render();
     if (!r) return;
+    if (!sheets.has(id)) needSheet(id);
+    if (r.geom && fly) { const b = L.latLngBounds(r.geom.pts), z = Math.min(18, map.getBoundsZoom(b.pad(1.2))); return flyToVisible([r.lat, r.lng], Math.max(14, z)); }
     if (fly) return flyToVisible([r.lat, r.lng], Math.max(map.getZoom(), 17));
     const a = clearArea(), p = map.latLngToContainerPoint([r.lat, r.lng]), x = p.x + a.box.left, y = p.y + a.box.top;   // point touché mais caché par sa fiche : on le dégage, sans changer le zoom
     if (x < a.left + 20 || x > a.right - 20 || y < a.top + 50 || y > a.bottom - 6) flyToVisible([r.lat, r.lng], map.getZoom());
@@ -242,7 +318,7 @@
   function notifyStatus(status, key, one, many) {
     let seen; try { seen = new Set(JSON.parse(utils.safeGet(localStorage, key) || '[]').filter(isUuid)); } catch { seen = new Set(); }
     const first = !utils.safeGet(localStorage, key);
-    const now = reports.filter(r => r.status === status && myIds.has(r.id)), fresh = now.filter(r => !seen.has(r.id));
+    const now = reports.filter(r => r.domain === 'voirie' && r.status === status && myIds.has(r.id)), fresh = now.filter(r => !seen.has(r.id));
     if (fresh.length || first) utils.safeSet(localStorage, key, JSON.stringify(now.map(r => r.id).slice(0, 200)));
     if (!fresh.length || first) return false;
     toast(fresh.length === 1 ? `Bonne nouvelle : « ${fresh[0].title} » ${one}.` : `Bonne nouvelle : ${fresh.length} de tes signalements ${many}.`);
@@ -267,9 +343,11 @@
     const [rs, ids, vs, fs] = await Promise.all([api.listReports(), api.myReportIds(), api.myVotes(), api.myFlags()]);
     if (!isLast()) return last();
     user = who; reports = rs; myIds = ids; myVotes = vs; myFlags = fs;
-    $('#btnAdminOpen').hidden = !isAdmin();
+    $('#btnAdminOpen').hidden = !isAdmin(); sheets.clear();
+    if (tabs[tab].team && user.level < 1) showTab('voirie', true);
+    paintTabs();
     if (selectedId && !reports.some(r => r.id === selectedId)) selectedId = null;
-    render();
+    render(); if (selectedId) needSheet(selectedId);
     notifyRepaired(); lastLoad = Date.now();
   }
   /* Les liens de photos sont temporaires (2 h) : on recharge au retour sur l'onglet s'ils vieillissent. */
@@ -300,6 +378,16 @@
   function openBig() { $('#dlgBig').appendChild($('#card')); $('#dlgBig').showModal(); renderCard(); $('#card [data-act=big]').focus(); }
   $('#dlgBig').addEventListener('close', () => { $('#panel').after($('#card')); renderCard(); });
   $('#card').addEventListener('click', ev => {
+    const dq = ev.target.closest('[data-doc],[data-docpub],[data-docdel]');
+    if (dq) {
+      const s = sheets.get(selectedId), id = dq.dataset.doc || dq.dataset.docpub || dq.dataset.docdel, d = s && s.docs.find(x => x.id === id), rid = selectedId; if (!d) return;
+      if (dq.dataset.doc) return void docs.open(d, () => api.docBlob(d));
+      return void guarded(async () => {
+        if (dq.dataset.docpub) { if (!d.isPublic && !await ask({ title: 'Rendre ce document visible par tous ?', text: `« ${d.name} » pourra être ouvert et téléchargé par n’importe quel visiteur du site.`, tone: 'warn', ok: 'Rendre visible' })) return; await api.setDocPublic(d, !d.isPublic); toast(d.isPublic ? 'Document de nouveau interne.' : 'Document visible par tous.'); }
+        else { if (!await ask({ title: 'Retirer ce document ?', text: `« ${d.name} » sera supprimé définitivement.`, tone: 'danger', ok: 'Supprimer' })) return; await api.removeDoc(d); toast('Document supprimé.'); }
+        await loadSheet(rid, true); renderCard();
+      });
+    }
     const a = ev.target.closest('[data-act]'); if (!a) return;
     const r = reports.find(x => x.id === selectedId); if (!r) return;
     const act = a.dataset.act;
@@ -310,12 +398,14 @@
       if (navigator.share && matchMedia('(pointer:coarse)').matches) return navigator.share({ title: r.title, text: `${r.title} — ${r.place}`, url }).catch(() => {});
       return (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Lien copié.')).catch(() => toast(url, 'info'));
     }
-    if (act === 'edit') { if ($('#dlgBig').open) $('#dlgBig').close(); return openForm(r); }
+    if (act === 'edit') return void guarded(async () => { if (r.domain !== 'voirie' && isTeamUser()) await loadSheet(r.id); if ($('#dlgBig').open) $('#dlgBig').close(); openForm(r); });
+    if (act === 'pdf') return void makePdf(r, a).then(f => { if (f) { docs.save(f.blob, f.name); toast('Fiche enregistrée dans tes téléchargements.'); } });
+    if (act === 'mail') return openMail(r);
     guarded(async () => {
       if (act === 'up' || act === 'down') {
         const want = act === 'up' ? 1 : -1, cur = myVotes.get(r.id) || 0, next = cur === want ? 0 : want;
         replace(await api.vote(r.id, next)); next ? myVotes.set(r.id, next) : myVotes.delete(r.id);
-        if (next) toast(next === 1 ? 'Merci, ton avis renforce ce signalement.' : 'Merci, ton avis « Réparé ou faux » est pris en compte.');
+        if (next) toast(next === 1 ? 'Merci, ton avis renforce cette fiche.' : `Merci, ton avis « ${domains[r.domain].down} » est pris en compte.`);
       } else if (act === 'flag') {
         if (!await ask({ title: 'Signaler ce contenu ?', text: 'Hors sujet, insultes, données personnelles… Un administrateur l’examinera.', tone: 'warn', ok: 'Signaler' })) return;
         const after = await api.flag(r.id); myFlags.add(r.id);
@@ -323,19 +413,72 @@
         toast('Merci, le contenu sera examiné.');
         if (r.hidden || (reports.find(x => x.id === r.id) || {}).hidden) selectedId = null;
       } else if (act === 'delete') {
-        if (!await ask({ title: 'Supprimer ce signalement ?', text: 'Il disparaîtra définitivement de la carte, avec ses photos. Cette action est irréversible.', tone: 'danger', ok: 'Supprimer' })) return;
-        await api.deleteReport(r.id); reports = reports.filter(x => x.id !== r.id); selectedId = null; setHash(null); toast('Signalement supprimé.');
+        if (!await ask({ title: 'Supprimer cette fiche ?', text: 'Elle disparaîtra définitivement de la carte, avec ses photos et ses documents. Cette action est irréversible.', tone: 'danger', ok: 'Supprimer' })) return;
+        await api.deleteReport(r.id); reports = reports.filter(x => x.id !== r.id); selectedId = null; setHash(null); toast('Fiche supprimée.');
       } else if (['resolve', 'progress', 'reopen'].includes(act)) {
         replace(await api.updateReport(r.id, { status: STATUS_OF[act] }));
-        toast({ progress: 'Marqué « pris en charge » : tout le monde le voit.', resolve: 'Marqué réparé. Il sera supprimé dans 24 h, tu peux le rouvrir d’ici là.', reopen: 'Signalement remis ouvert.' }[act]);
+        toast(r.domain !== 'voirie' ? 'Suivi mis à jour.' : { progress: 'Marqué « pris en charge » : tout le monde le voit.', resolve: 'Marqué réparé. Il sera supprimé dans 24 h, tu peux le rouvrir d’ici là.', reopen: 'Signalement remis ouvert.' }[act]);
       } else if (act === 'hide') {
-        replace(await api.updateReport(r.id, { hidden: true })); selectedId = null; setHash(null); toast('Signalement masqué. Tu le retrouves dans Administration, « À examiner ».');
+        replace(await api.updateReport(r.id, { hidden: true })); selectedId = null; setHash(null); toast('Fiche masquée. Tu la retrouves dans Administration, « À examiner ».');
       } else if (act === 'unhide') {
-        replace(await api.updateReport(r.id, { hidden: false })); toast('Signalement de nouveau visible par tous.');
+        replace(await api.updateReport(r.id, { hidden: false })); toast('Fiche visible par tous.');
       }
       render();
     });
   });
+
+  /* Ajout de documents dans la fiche ouverte */
+  $('#card').addEventListener('change', async ev => {
+    if (ev.target.id !== 'docFile') return; const files = [...ev.target.files], rid = selectedId, s = sheets.get(rid); ev.target.value = ''; if (!files.length || !s || s.sending) return;
+    s.sending = true; renderCard(); let ok = 0; const bad = [];
+    for (const f of files.slice(0, 20)) { try { const c = await docs.check(f); await api.addDoc(rid, f, c.name, c.ext, c.mime, false); ok++; } catch (e) { bad.push(e.message); } }
+    s.sending = false; try { await loadSheet(rid, true); } catch { /* la liste se rechargera */ } if (selectedId === rid) renderCard();
+    if (bad.length) toast((ok ? plural(ok, 'document') + (ok > 1 ? ' ajoutés. ' : ' ajouté. ') : '') + bad[0], 'error'); else toast(ok > 1 ? ok + ' documents ajoutés.' : 'Document ajouté.');
+  });
+
+  /* ========= Fiche en PDF, e-mail, liste résumée ========= */
+  async function makePdf(r, btn) {
+    const old = btn && btn.textContent; if (btn) { btn.disabled = true; btn.textContent = 'Préparation…'; }
+    try { const [s, snap] = await Promise.all([loadSheet(r.id), tools.snapshot(r, output.color(r)).catch(() => null)]); return { blob: await output.sheetPdf(r, s, snap), name: output.fileName('Fiche ' + r.title) + '.pdf' }; }
+    catch (e) { console.warn('pdf', e); toast(/Failed|import|outil/.test(e.message) ? 'Un outil du site n’a pas pu se charger. Vérifie ta connexion.' : 'Impossible de créer le PDF.', 'error'); return null; }
+    finally { if (btn) { btn.disabled = false; btn.textContent = old; } }
+  }
+  let mailFor = null, mailPdf = null;
+  function openMail(r) {
+    const t = output.mailText(r); mailFor = r; mailPdf = null; $('#mTo').value = ''; $('#mSub').value = t.subject; $('#mBody').value = t.body; $('#mErr').textContent = '';
+    $('#mShare').hidden = true; $('#mPdf').textContent = 'Préparation de la fiche en PDF…'; $('#dlgMail').showModal();
+    document.querySelectorAll('#dlgMail [data-mail]').forEach(b => { b.disabled = true; });
+    makePdf(r).then(f => {
+      if (mailFor !== r) return; mailPdf = f; document.querySelectorAll('#dlgMail [data-mail]').forEach(b => { b.disabled = !f; });
+      $('#mPdf').textContent = f ? `Pièce jointe : ${f.name} (${docs.fmtSize(f.blob.size)})` : 'Le PDF n’a pas pu être créé.';
+      if (f && navigator.canShare) { try { $('#mShare').hidden = !navigator.canShare({ files: [new File([f.blob], f.name, { type: 'application/pdf' })] }); } catch { /* pas de partage de fichiers */ } }
+    });
+  }
+  $('#dlgMail').addEventListener('close', () => { mailFor = mailPdf = null; });
+  $('#dlgMail').addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-mail]'); if (!b || !mailPdf) return;
+    const to = $('#mTo').value.split(/[,;\s]+/).filter(Boolean), sub = $('#mSub').value.trim(), body = $('#mBody').value;
+    if (to.some(x => !EMAIL.test(x))) return void ($('#mErr').textContent = 'Une adresse e-mail n’est pas valide.'); $('#mErr').textContent = '';
+    if (b.dataset.mail === 'share') return navigator.share({ files: [new File([mailPdf.blob], mailPdf.name, { type: 'application/pdf' })], title: sub, text: body }).then(() => $('#dlgMail').close()).catch(e => { if (e.name !== 'AbortError') $('#mErr').textContent = 'Le partage n’a pas marché, essaie un autre bouton.'; });
+    if (b.dataset.mail === 'eml') { docs.save(await output.eml(to.join(', '), sub, body, mailPdf.blob, mailPdf.name), mailPdf.name.replace(/\.pdf$/, '.eml')); toast('Brouillon téléchargé : ouvre-le, le PDF est déjà joint.'); return; }
+    docs.save(mailPdf.blob, mailPdf.name);
+    const a = document.createElement('a'); a.href = `mailto:${to.map(encodeURIComponent).join(',').replace(/%40/g, '@')}?subject=${encodeURIComponent(sub)}&body=${encodeURIComponent(body.slice(0, 1200).replace(/\n/g, '\r\n'))}`; a.click();
+    toast('PDF téléchargé : ajoute-le en pièce jointe dans ton message.');
+  });
+
+  let listNow = [];
+  const listTitle = () => (tab === 'projets' && sub ? domains[sub].long : tab === 'voirie' ? 'Voirie' : tabs[tab].label);
+  const listNote = () => filter.cats.size || filter.sev || filter.mine || filter.q ? 'Seulement les fiches correspondant aux filtres choisis.' : '';
+  $('#btnList').addEventListener('click', () => guarded(async () => {
+    listNow = visible().filter(r => !r.hidden).sort(byPriority); if (!listNow.length) return toast('Rien à lister ici.', 'info');
+    if (tab !== 'voirie') { const got = await api.sheets(listNow.map(r => r.id)); listNow.forEach(r => { const g = got.get(r.id); if (g) { g.details = g.details ? model.details(r.domain, g.details) : null; sheets.set(r.id, g); } }); }
+    $('#lsTitle').textContent = 'Liste résumée : ' + listTitle(); $('#lsLead').textContent = `${plural(listNow.length, 'fiche')}, de la plus importante à la moins importante. ${listNote()}`;
+    $('#lsRows').innerHTML = listNow.map((r, i) => `<button type="button" class="ls ${catClass(r)}" data-id="${esc(r.id)}"><b class="n">${i + 1}</b><span class="t"><b>${esc(r.title)}</b><small>${esc(r.place)} · ${esc(catOf(r).label)}${r.status === 'open' ? '' : ' · ' + esc(output.status(r))}</small></span><span class="sev-tag sev-${r.severity}">${esc(sevOf(r.domain, r.severity).label)}</span></button>`).join('');
+    $('#dlgList').showModal(); $('#lsRows').scrollTop = 0;
+  }));
+  $('#lsRows').addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) { $('#dlgList').close(); select(b.dataset.id); } });
+  $('#lsPdf').addEventListener('click', async ev => { const b = ev.currentTarget; b.disabled = true; try { docs.save(await output.listPdf('Liste résumée : ' + listTitle(), listNote(), listNow, sheets), output.fileName('Liste ' + listTitle()) + '.pdf'); toast('Liste enregistrée dans tes téléchargements.'); } catch (e) { console.warn('liste', e); toast('Impossible de créer le PDF.', 'error'); } finally { b.disabled = false; } });
+  $('#lsCsv').addEventListener('click', () => { docs.save(output.listCsv(listNow, sheets), output.fileName('Liste ' + listTitle()) + '.csv'); toast('Tableur enregistré dans tes téléchargements.'); });
 
   /* ========= Géolocalisation (uniquement sur clic, jamais envoyée au serveur) ========= */
   function locate(done, end = () => {}) {
@@ -357,7 +500,7 @@
   const panel = $('#panel'), sheetTop = $('#sheetTop'), root = document.documentElement;
   let snaps = [0, 0, 0], snapIdx = 1, drag = null;
   function computeSnaps() {
-    const min = sheetTop.offsetHeight + 2, max = Math.round(innerHeight - 86);
+    const min = sheetTop.offsetHeight + 2, max = Math.round(innerHeight - 132);
     return [min, Math.round(Math.min(Math.max(innerHeight * 0.46, min + 120), max - 60)), max];
   }
   function setHeight(h) { panel.style.height = h + 'px'; root.style.setProperty('--sheet-h', h + 'px'); }
@@ -386,16 +529,19 @@
 
   /* ========= Choix d'un point sur la carte ========= */
   map.on('click', e => {
-    if (picking) { pickedLatLng = e.latlng; endPick(); return; }
-    if (selectedId) deselect();
+    if (tools.busy()) return;
+    if (picking) { pickedLatLng = e.latlng; pickedGeom = null; endPick(); return; }
+    if (selectedId) return deselect();
+    if (tools.cadastre()) tools.showParcel(e.latlng);
   });
   function showPicked() {
     if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
+    const ok = pickedGeom ? `${pickedGeom.type === 'line' ? 'Ligne' : 'Zone'} dessinée ✓ · ${geo.describe(pickedGeom)}` : 'Position choisie ✓';
     if (pickedLatLng) {
-      pickMarker = L.circleMarker(pickedLatLng, { radius: 9, color: '#fff', weight: 3, fillColor: '#c0623a', fillOpacity: 1, className: 'picked', interactive: false }).addTo(map);
+      pickMarker = pickedGeom ? (pickedGeom.type === 'area' ? L.polygon : L.polyline)(pickedGeom.pts, { className: 'draw-shape', weight: 4, interactive: false }).addTo(map) : L.circleMarker(pickedLatLng, { radius: 9, color: '#fff', weight: 3, fillColor: '#c0623a', fillOpacity: 1, className: 'picked', interactive: false }).addTo(map);
       const key = pickedLatLng.lat.toFixed(6) + ',' + pickedLatLng.lng.toFixed(6);
       if (key !== geoKey) { geoKey = key; pickedAddress = null; addrJob = resolveAddress(pickedLatLng, key); }
-      $('#pickInfo').textContent = pickedAddress ? 'Position choisie ✓ · ' + pickedAddress : 'Position choisie ✓';
+      $('#pickInfo').textContent = pickedAddress ? ok + ' · ' + pickedAddress : ok;
     } else { $('#pickInfo').textContent = 'Aucune position choisie'; pickedAddress = null; geoKey = ''; }
   }
   /* Retrouve « 5 Rue Jean Jaurès, 45300 Pithiviers » à partir du point (API Adresse, service public). Un échec ne bloque rien. */
@@ -404,33 +550,65 @@
     const a = await utils.reverseAddress(ll.lat, ll.lng);
     if (key !== geoKey || !a) return;
     pickedAddress = a;
-    $('#pickInfo').textContent = 'Position choisie ✓ · ' + a;
+    $('#pickInfo').textContent = (pickedGeom ? `${pickedGeom.type === 'line' ? 'Ligne' : 'Zone'} dessinée ✓ · ${geo.describe(pickedGeom)}` : 'Position choisie ✓') + ' · ' + a;
     const pl = $('#fPlace'), street = a.split(',')[0];
     if (!pl.value.trim() || pl.value === autoPlace) { pl.value = street.slice(0, 80); autoPlace = pl.value; }
   }
   function startPick() { picking = true; document.body.classList.add('picking'); $('#dlgForm').close(); }
   function endPick() { picking = false; document.body.classList.remove('picking'); showPicked(); $('#dlgForm').showModal(); }
   $('#pickBtn').addEventListener('click', startPick);
-  $('#dlgForm').addEventListener('close', () => { if (!picking) { pickedLatLng = null; showPicked(); } });   // fermé sans envoyer : on retire le repère
+  /* Dessiner une ligne ou une zone à la place du repère */
+  function startDraw(type) {
+    drawing = true; $('#dlgForm').close(); if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
+    const back = () => { drawing = false; showPicked(); $('#dlgForm').showModal(); };
+    tools.start(type, { done: g => { pickedGeom = g; const c = geo.center(g); pickedLatLng = L.latLng(c[0], c[1]); back(); }, cancel: back });
+  }
+  $('#lineBtn').addEventListener('click', () => startDraw('line')); $('#areaBtn').addEventListener('click', () => startDraw('area'));
+  $('#dlgForm').addEventListener('close', () => { if (!picking && !drawing) { pickedLatLng = null; pickedGeom = null; showPicked(); } });   // fermé sans envoyer : on retire le repère
   $('#cancelPick').addEventListener('click', endPick);
   $('#gpsBtn').addEventListener('click', () => {
     const b = $('#gpsBtn'); b.disabled = true; b.textContent = 'Recherche…';     // le GPS peut prendre quelques secondes
-    locate(ll => { if (!$('#dlgForm').open) return; pickedLatLng = ll; showPicked(); map.setView(ll, 18); }, () => { b.disabled = false; b.textContent = 'Ma position'; });
+    locate(ll => { if (!$('#dlgForm').open) return; pickedLatLng = ll; pickedGeom = null; showPicked(); map.setView(ll, 18); }, () => { b.disabled = false; b.textContent = 'Ma position'; });
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && picking) endPick(); });
 
   /* ========= Formulaire : signaler / modifier ========= */
+  /* Adapte le formulaire à l'onglet : textes, types, importance et critères */
+  function paintForm(domain, r) {
+    formDomain = domain; const d = domains[domain], keepCat = $('#fCat').value, keepSev = $('#fSev').value;
+    $('#fDomBox').hidden = !team(domain) || !!r; $('#fDomain').value = domain;
+    $('#fTitleLbl').textContent = d.titleLabel; $('#fTitle').placeholder = d.titleHint; $('#fSevLbl').textContent = d.sevLabel; $('#fCatLbl').textContent = domain === 'voirie' ? 'Type de problème' : 'Type';
+    $('#fCat').innerHTML = '<option value="" disabled selected>Choisir…</option>' + Object.entries(d.cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
+    $('#fSev').innerHTML = '<option value="" disabled selected>Choisir…</option>' + Object.keys(severities).map(k => { const s = sevOf(domain, k); return `<option value="${k}">${esc(s.label)} · ${esc(s.hint)}</option>`; }).join('');
+    if (d.cats[keepCat]) $('#fCat').value = keepCat; if (keepSev) $('#fSev').value = keepSev;
+    $('#fDesc').placeholder = domain === 'voirie' ? 'Depuis quand ? Qu’est-ce qui est dangereux ?' : team(domain) ? 'En quoi consiste le projet ?' : 'Ce qu’il faut savoir sur ce bâtiment'; $('#fPublic').hidden = team(domain);
+    const s = r && sheets.get(r.id), v = (s && s.details) || {};
+    $('#critBox').innerHTML = !isTeamUser() || !api.ready() ? '' : (criteria[domain] || []).map(g => `<fieldset class="crits"><legend>${esc(g.title)}</legend>${g.fields.map(f => {
+      const id = 'c_' + f.k, val = v[f.k] === undefined ? '' : String(v[f.k]).replace('.', f.type === 'm2' || f.type === 'eur' ? ',' : '.'), lab = `<label for="${id}">${esc(f.label)}${f.type === 'm2' ? ' (m²)' : f.type === 'eur' ? ' (€)' : ''}</label>`;
+      const inp = f.type === 'select' ? `<select id="${id}" data-crit="${f.k}"><option value="">Non renseigné</option>${f.options.map(o => `<option${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+        : f.type === 'area' ? `<textarea id="${id}" data-crit="${f.k}" maxlength="900" placeholder="${esc(f.hint || '')}">${esc(val)}</textarea>`
+        : `<input id="${id}" data-crit="${f.k}" type="${f.type === 'date' ? 'date' : 'text'}"${f.type === 'm2' || f.type === 'eur' ? ' inputmode="decimal"' : ''} maxlength="140" placeholder="${esc(f.hint || '')}" value="${esc(val)}">`;
+      return `<div class="field${f.type === 'area' ? ' wide' : ''}">${lab}${inp}${f.cadastre ? '<button class="linkbtn" type="button" id="cadFill">Remplir avec le cadastre</button>' : ''}</div>`; }).join('')}</fieldset>`).join('');
+  }
+  $('#fDomain').addEventListener('change', ev => { if (domains[ev.target.value] && team(ev.target.value)) paintForm(ev.target.value, null); });
+  /* Numéro et surface de la parcelle sous le point choisi */
+  $('#critBox').addEventListener('click', async ev => {
+    const b = ev.target.closest('#cadFill'); if (!b) return; if (!pickedLatLng) return void toast('Choisis d’abord l’endroit sur la carte.', 'info');
+    b.disabled = true; try { const p = await geo.parcel(pickedLatLng.lat, pickedLatLng.lng); if (!p) return void toast('Pas de parcelle à cet endroit (rue ou domaine public).', 'info'); $('#c_parcelle').value = p.ref; if ($('#c_surf_parcelle') && p.surface) $('#c_surf_parcelle').value = p.surface; toast(`Parcelle ${p.ref} : ${p.surface.toLocaleString('fr-FR')} m².`); }
+    catch (e) { toast(e.message, 'error'); } finally { b.disabled = false; }
+  });
   function openForm(r) {
     editingId = r ? r.id : null; pending = null;
     $('#form').reset(); $('#formErr').textContent = '';
-    $('#formTitle').textContent = r ? 'Modifier le signalement' : 'Signaler un problème';
-    $('#formLead').textContent = r ? 'Les modifications sont visibles tout de suite.' : 'Pas besoin de compte. Ton signalement est visible tout de suite par tout le monde.';
+    paintForm(r ? r.domain : curDomain(), r);
+    $('#formTitle').textContent = r ? (r.domain === 'voirie' ? 'Modifier le signalement' : 'Modifier la fiche') : domains[formDomain].add;
+    $('#formLead').textContent = r ? 'Les modifications sont visibles tout de suite.' : { voirie: 'Pas besoin de compte. Ton signalement est visible tout de suite par tout le monde.', muni: 'La fiche est visible tout de suite par tout le monde.', prive: isTeamUser() ? 'La fiche est visible tout de suite par tout le monde. Les critères restent réservés à l’équipe.' : 'La fiche concerne le bien de quelqu’un : elle sera visible après l’accord d’un administrateur.' }[formDomain] || 'Seules les personnes invitées voient les projets.';
     $('#formSubmit').textContent = r ? 'Enregistrer' : 'Envoyer';
     if (r) {
       $('#fTitle').value = r.title; $('#fCat').value = r.category; $('#fSev').value = String(r.severity);
-      $('#fPlace').value = r.place; $('#fDesc').value = r.description; pickedLatLng = L.latLng(r.lat, r.lng);
+      $('#fPlace').value = r.place; $('#fDesc').value = r.description; pickedLatLng = L.latLng(r.lat, r.lng); pickedGeom = r.geom;
       pickedAddress = r.address || null; geoKey = pickedLatLng.lat.toFixed(6) + ',' + pickedLatLng.lng.toFixed(6);
-    } else { pickedLatLng = null; pickedAddress = null; geoKey = ''; }
+    } else { pickedLatLng = null; pickedGeom = null; pickedAddress = null; geoKey = ''; }
     autoPlace = '';
     clearPhoto(); keptPhotos = r ? r.photos.map(p => ({ ...p })) : []; drawPhotos();
     showPicked(); openedAt = Date.now(); $('#dlgForm').showModal(); $('#formTitle').focus();       // le titre, pas un champ : le clavier du téléphone ne cache pas la photo et la position
@@ -473,21 +651,24 @@
     finally { if (job === photoJob) { photoBusy = false; $('#formErr').textContent = notes.join(' '); drawPhotos(); } }
   });
 
+  let formDetails = null;                                                // critères saisis, ou null si la personne n'y a pas accès
   async function persist(data) {
     const blobs = newPhotos.map(p => p.blob), wasEdit = !!editingId;
     const removed = wasEdit ? (reports.find(x => x.id === editingId)?.photos || []).filter(p => !keptPhotos.some(k => k.id === p.id)).map(p => p.id) : [];
     let r = wasEdit ? await api.updateReport(editingId, data) : await api.createReport(data);
-    replace(r); if (!wasEdit) { myIds.add(r.id); myVotes.set(r.id, 1); }
+    replace(r); if (!wasEdit) { myIds.add(r.id); if (!team(r.domain)) myVotes.set(r.id, 1); if (tab === 'projets' && sub && sub !== r.domain) sub = ''; }
+    const crit = formDetails, had = sheets.get(r.id); let critErr = '';
+    if (crit && (Object.keys(crit).length || (had && had.details))) { try { await api.saveDetails(r.id, crit); } catch (e) { critErr = ' ' + e.message; } } sheets.delete(r.id);
     if (!wasEdit && !visible().some(x => x.id === r.id)) { filter.cats.clear(); filter.sev = null; filter.q = ''; $('#search').value = ''; renderChips(); }   // un filtre cacherait le nouveau signalement
     closeAll();
-    let msg = wasEdit ? 'Modifications enregistrées.' : 'Merci ! Ton signalement est en ligne.', failed = 0;
+    let msg = (wasEdit ? 'Modifications enregistrées.' : r.hidden ? 'Merci ! La fiche sera visible après l’accord d’un administrateur.' : r.domain === 'voirie' ? 'Merci ! Ton signalement est en ligne.' : 'Fiche enregistrée.') + critErr, failed = 0;
     for (const id of removed) { try { r = await api.removePhoto(r.id, id); replace(r); } catch { failed++; } }   // les photos sont traitées après : un échec ne perd pas le signalement
     for (const blob of blobs) { try { r = await api.addPhoto(r.id, await api.uploadPhoto(blob)); replace(r); } catch (e) { failed++; } }
-    if (blobs.length && failed < blobs.length && !isAdmin()) msg += blobs.length > 1 ? ' Les images seront visibles après validation.' : ' L’image sera visible après validation.';
+    if (blobs.length && failed < blobs.length && !isAdmin() && !team(r.domain) && !r.hidden) msg += blobs.length > 1 ? ' Les images seront visibles après validation.' : ' L’image sera visible après validation.';
     if (failed) msg += ` ${failed} image${failed > 1 ? 's n’ont' : ' n’a'} pas pu être envoyée${failed > 1 ? 's' : ''} ou retirée${failed > 1 ? 's' : ''}.`;
     toast(msg); select(r.id);
   }
-  const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); clearPhoto(); pickedLatLng = null; showPicked(); };
+  const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); clearPhoto(); pickedLatLng = null; pickedGeom = null; showPicked(); };
 
   $('#form').addEventListener('submit', ev => {
     ev.preventDefault();
@@ -496,12 +677,15 @@
     if (photoBusy) { err.textContent = 'Tes fichiers sont en cours de préparation…'; return; }
     if (!editingId && Date.now() - openedAt < 3000) { err.textContent = 'Un instant… réessaie dans quelques secondes.'; return; }
     const v = model.validate({
+      domain: formDomain, geom: pickedGeom,
       title: fd.get('title'), category: fd.get('category'), severity: fd.get('severity'), place: fd.get('place'),
       description: fd.get('description'), lat: pickedLatLng && pickedLatLng.lat, lng: pickedLatLng && pickedLatLng.lng
     });
     if (v.error) { err.textContent = v.error; return; }
+    const boxes = [...document.querySelectorAll('#critBox [data-crit]')], cr = boxes.length ? model.details(formDomain, Object.fromEntries(boxes.map(b => [b.dataset.crit, b.value])), true) : null;
+    if (cr && cr.error) { err.textContent = cr.error; return; } formDetails = cr ? cr.data : null;
     guarded(async () => {
-      const [dups] = await Promise.all([editingId ? [] : api.nearby(v.data.lat, v.data.lng, config.DUP_RADIUS_M), addrJob]);   // on laisse l'adresse finir d'arriver
+      const [dups] = await Promise.all([editingId || team(formDomain) ? [] : api.nearby(v.data.lat, v.data.lng, config.DUP_RADIUS_M, formDomain), addrJob]);   // on laisse l'adresse finir d'arriver
       const ad = model.text(pickedAddress, 'address'); v.data.address = ad.ok ? ad.value || null : null;
       if (!editingId) {                                                            // doublon ? on prévient d'abord
         if (dups.length) { pending = v.data; return showDup(dups); }
@@ -513,7 +697,7 @@
   /* ========= Doublons ========= */
   function showDup(dups) {
     $('#dupList').innerHTML = dups.map(d =>
-      `<div class="dup-item cat-${esc(d.category)}"><div><b>${esc(d.title)}</b><span>${esc(cats[d.category].label)} · ${esc(d.place)} · à ${Number(d.distance) || 0} m · ${Number(d.up) || 0} avis</span></div>
+      `<div class="dup-item ${catClass(d)}"><div><b>${esc(d.title)}</b><span>${esc(catOf(d).label)} · ${esc(d.place)} · à ${Number(d.distance) || 0} m · ${Number(d.up) || 0} avis</span></div>
        <button class="btn small primary" type="button" data-same="${esc(d.id)}">C'est le même</button></div>`).join('');
     $('#dlgDup').showModal();
   }
@@ -521,7 +705,7 @@
     const b = ev.target.closest('[data-same]'); if (!b || !isUuid(b.dataset.same)) return;
     guarded(async () => {
       replace(await api.vote(b.dataset.same, 1)); myVotes.set(b.dataset.same, 1); closeAll();
-      toast('Merci ! Ton avis a été ajouté au signalement existant.'); render(); select(b.dataset.same);
+      toast('Merci ! Ton avis a été ajouté à la fiche existante.'); render(); select(b.dataset.same);
     }, 'Impossible de confirmer.');
   });
   $('#dupNew').addEventListener('click', () => guarded(async () => { if (pending) await persist(pending); }, 'Envoi impossible.'));
@@ -723,62 +907,71 @@
   $('#admSort').innerHTML = sortOptions('recent');
   $('#admSort').addEventListener('change', ev => { admSort = SORTS[ev.target.value] ? ev.target.value : 'recent'; renderAdmin(); });
   const repRow = r => {
-    const c = cats[r.category];
+    const c = catOf(r), dom = domains[r.domain];
     const thumbs = r.photos.map(ph => ph.url ? `<span class="athumb${ph.approved ? '' : ' pend'}" title="${ph.approved ? 'Photo validée' : 'Photo en attente de validation'}"><img class="photo" src="${esc(ph.url)}" alt="Photo de « ${esc(r.title)} »" referrerpolicy="no-referrer" loading="lazy">${ph.approved ? '' : '<i>en attente</i>'}</span>` : '').join('');
-    const state = [r.status === 'progress' ? '<span class="state-tag prog">Pris en charge</span>' : '', r.hidden ? '<span class="state-tag">Masqué</span>' : '', r.status === 'resolved' && r.resolvedBy === 'votes' ? '<span class="state-tag warn">Réparé d’après les votes : à vérifier</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''} d’abus</span>` : ''].join('');
-    return `<div class="admin-item cat-${esc(r.category)}"><div class="ai-top"><div class="ai-main">
-        <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag({ ...r, hidden: false })}${state}</div>
+    const state = [r.status === 'progress' ? `<span class="state-tag prog">${progWord(r)}</span>` : '', r.hidden ? `<span class="state-tag${r.domain === 'prive' && !r.flags ? ' warn' : ''}">${r.domain === 'prive' && !r.flags ? 'En attente de ton accord' : 'Masqué'}</span>` : '', r.status === 'resolved' && r.resolvedBy === 'votes' ? '<span class="state-tag warn">Réparé d’après les votes : à vérifier</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''} d’abus</span>` : ''].join('');
+    return `<div class="admin-item ${catClass(r)}"><div class="ai-top"><div class="ai-main">
+        <div class="tag-row"><span class="tag"><i></i>${r.domain === 'voirie' ? '' : esc(dom.long) + ' · '}${esc(c.label)}</span>${sevTag({ ...r, hidden: false })}${state}</div>
         <b class="ai-title">${esc(r.title)}</b>
-        <span class="meta2">📍 ${esc(r.place)}${r.address && r.address.toLowerCase() !== r.place.toLowerCase() ? ' — ' + esc(r.address) : ''} · ${esc(ago(r.createdAt))} · ${Number(r.up)} 👍 ${Number(r.down)} 👎${r.status === 'resolved' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}</span>
+        <span class="meta2">📍 ${esc(r.place)}${r.address && r.address.toLowerCase() !== r.place.toLowerCase() ? ' — ' + esc(r.address) : ''} · ${esc(ago(r.createdAt))} · ${Number(r.up)} 👍 ${Number(r.down)} 👎${r.status === 'resolved' && r.domain === 'voirie' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}</span>
         ${r.description ? `<p class="ai-desc">${esc(r.description)}</p>` : '<p class="ai-desc none">Pas de description.</p>'}
       </div>${thumbs ? `<div class="ai-thumbs${r.photos.length > 1 ? ' multi' : ''}">${thumbs}${r.photos.length > 1 ? `<b class="acount" aria-hidden="true">${r.photos.length} photos</b>` : ''}</div>` : ''}</div>
-      <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
-      : `${r.status === 'resolved' ? '' : statusBtn(r, 'data-adm', ` data-id="${esc(r.id)}"`)}<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : 'Réparé'}</button><button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>${r.flags ? `<button class="btn small" type="button" data-adm="clear" data-id="${esc(r.id)}">Rien d’abusif</button>` : ''}`}
+      <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">${r.domain === 'prive' && !r.flags ? 'Accepter' : 'Réafficher'}</button>`
+      : `${r.status === 'resolved' ? '' : statusBtn(r, 'data-adm', ` data-id="${esc(r.id)}"`)}<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : esc(dom.done)}</button>${team(r.domain) ? '' : `<button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}${r.flags ? `<button class="btn small" type="button" data-adm="clear" data-id="${esc(r.id)}">Rien d’abusif</button>` : ''}`}
       <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div></div>`;
   };
 
   /* Statistiques : calculées dans le navigateur de l'admin à partir des signalements qu'il peut voir. */
   function renderStats() {
-    const all = reports, open = all.filter(r => r.status !== 'resolved' && !r.hidden), prog = open.filter(r => r.status === 'progress').length, done = all.filter(r => r.status === 'resolved');
+    const all = reports.filter(inTab), voirie = tab === 'voirie', open = all.filter(r => r.status !== 'resolved' && !r.hidden), prog = open.filter(r => r.status === 'progress').length, done = all.filter(r => r.status === 'resolved');
     const since = d => all.filter(r => Date.now() - new Date(r.createdAt).getTime() < d * 864e5).length;
     const lags = done.map(r => (new Date(r.resolvedAt || r.updatedAt) - new Date(r.createdAt)) / 864e5).filter(x => x >= 0 && isFinite(x));
     const avg = lags.length ? (lags.reduce((a, b) => a + b, 0) / lags.length) : null;
     const kpi = (n, l) => `<div class="kpi"><b>${esc(n)}</b><span>${esc(l)}</span></div>`;
     const bars = (rows, max, cls) => rows.map(([l, n, c]) => `<div class="bar-row"><span>${esc(l)}</span><progress class="bar ${esc(c || cls || '')}" max="${Math.max(1, max)}" value="${n}"></progress><b>${n}</b></div>`).join('');
-    const byCat = Object.entries(cats).map(([k, c]) => [c.label, open.filter(r => r.category === k).length, 'cat-' + k]);
-    const bySev = Object.entries(severities).map(([k, v]) => [v.label, open.filter(r => r.severity === Number(k)).length, 'sevbar-' + Number(k)]);
+    const byCat = Object.entries(domains[curDomain()].cats).map(([k, c]) => [c.label, open.filter(r => r.category === k).length, 'cat-' + tone(curDomain(), k)]);
+    const bySev = Object.keys(severities).map(k => [sevOf(curDomain(), k).label, open.filter(r => r.severity === Number(k)).length, 'sevbar-' + Number(k)]);
     const streets = new Map(); open.forEach(r => { const k = r.place.toLowerCase(); streets.set(k, (streets.get(k) || 0) + 1); });
     const top = [...streets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l, n]) => [l, n, 'cat-autre']);
     const best = open.slice().sort((a, b) => (b.up - b.down) - (a.up - a.down)).slice(0, 3);
-    $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, prog ? `ouverts, dont ${prog} pris en charge` : 'ouverts')}${kpi(done.length, 'réparés (dernières 24 h)')}${kpi(all.filter(r => r.hidden).length, 'masqués')}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', 'délai moyen avant réparé')}</div>
+    $('#admStatTitle').textContent = 'Statistiques : ' + tabs[tab].label; $('#admAllTitle').textContent = 'Toutes les fiches : ' + tabs[tab].label;
+    $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, prog ? `ouverts, dont ${prog} ${voirie ? 'pris en charge' : 'en cours'}` : 'ouverts')}${kpi(done.length, voirie ? 'réparés (dernières 24 h)' : tab === 'projets' ? 'terminés' : 'réglés')}${kpi(all.filter(r => r.hidden).length, 'masqués')}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', voirie ? 'délai moyen avant réparé' : 'durée moyenne')}</div>
       <h4>Ouverts par type</h4>${bars(byCat, Math.max(...byCat.map(x => x[1])))}
-      <h4>Ouverts par gravité</h4>${bars(bySev, Math.max(...bySev.map(x => x[1])))}
+      <h4>Ouverts par ${esc(domains[curDomain()].sevLabel.toLowerCase())}</h4>${bars(bySev, Math.max(...bySev.map(x => x[1])))}
       <h4>Rues / lieux les plus touchés</h4>${top.length ? bars(top, top[0][1]) : '<span class="hint">Pas encore de données.</span>'}
       <h4>Les plus confirmés</h4>${best.length ? best.map(r => `<div class="bar-row"><span>${esc(r.title)}</span><span class="hint">${esc(r.place)}</span><b>${r.up - r.down}</b></div>`).join('') : '<span class="hint">Pas encore de données.</span>'}`;
   }
-  /* CSV : toutes les cellules sont entre guillemets et celles qui commencent par = + - @ sont neutralisées (injection de formules Excel). */
-  const csvCell = v => { let t = String(v ?? '').replace(/\r?\n/g, ' '); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
   $('#btnPrint').addEventListener('click', () => {
-    const open = reports.filter(r => !r.hidden && r.status !== 'resolved').sort(byPriority);
-    const g = n => (severities[n] || {}).label || '';
-    $('#printSheet').innerHTML = `<h1>Pithiviers · Signalements ouverts</h1><p>Liste du ${esc(new Date().toLocaleDateString('fr-FR'))} — ${open.length} signalement${open.length > 1 ? 's' : ''}</p>
-      <table><thead><tr><th>Gravité</th><th>Type</th><th>Problème</th><th>Lieu</th><th>Avis</th><th>Signalé</th></tr></thead><tbody>${open.map(r =>
-      `<tr><td>${esc(g(r.severity))}</td><td>${esc(cats[r.category].label)}</td><td><b>${esc(r.title)}</b>${r.status === 'progress' ? ' (pris en charge)' : ''}${r.description ? '<br>' + esc(r.description) : ''}</td><td>${esc(r.place)}${r.address ? '<br>' + esc(r.address) : ''}<br><small>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</small></td><td>+${r.up} / −${r.down}</td><td>${esc(ago(r.createdAt))}</td></tr>`).join('')}</tbody></table>`;
+    const open = reports.filter(r => inTab(r) && !r.hidden && r.status !== 'resolved').sort(byPriority);
+    $('#printSheet').innerHTML = `<h1>Pithiviers · ${esc(tabs[tab].label)}</h1><p>Liste du ${esc(new Date().toLocaleDateString('fr-FR'))} — ${plural(open.length, 'fiche')}</p>
+      <table><thead><tr><th>${esc(domains[curDomain()].sevLabel)}</th><th>Type</th><th>Fiche</th><th>Lieu</th><th>Avis</th><th>Créée</th></tr></thead><tbody>${open.map(r =>
+      `<tr><td>${esc(sevOf(r.domain, r.severity).label)}</td><td>${esc(catOf(r).label)}</td><td><b>${esc(r.title)}</b>${r.status === 'progress' ? ` (${progWord(r).toLowerCase()})` : ''}${r.description ? '<br>' + esc(r.description) : ''}</td><td>${esc(r.place)}${r.address ? '<br>' + esc(r.address) : ''}<br><small>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</small></td><td>+${r.up} / −${r.down}</td><td>${esc(ago(r.createdAt))}</td></tr>`).join('')}</tbody></table>`;
     document.body.classList.add('printing'); $('#dlgAdmin').close();
     setTimeout(() => { window.print(); }, 50);
   });
   addEventListener('afterprint', () => { document.body.classList.remove('printing'); $('#printSheet').innerHTML = ''; });
   $('#btnCsv').addEventListener('click', () => {
-    const head = ['id', 'titre', 'type', 'gravite', 'lieu', 'adresse', 'description', 'latitude', 'longitude', 'avis_confirmes', 'avis_infirmes', 'abus', 'statut', 'masque', 'photo', 'cree_le'];
-    const rows = reports.map(r => [r.id, r.title, cats[r.category].label, severities[r.severity].label, r.place, r.address, r.description, r.lat, r.lng, r.up, r.down, r.flags, r.status === 'resolved' ? 'réparé' : r.status === 'progress' ? 'pris en charge' : 'ouvert', r.hidden ? 'oui' : 'non', r.photos.length ? `${r.photos.filter(p => p.approved).length} validée(s), ${r.photos.filter(p => !p.approved).length} en attente` : 'non', r.createdAt]);
-    const csv = '\ufeff' + [head, ...rows].map(l => l.map(csvCell).join(';')).join('\r\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a'); a.href = url; a.download = 'signalements-pithiviers.csv'; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const head = ['id', 'onglet', 'titre', 'type', 'gravite', 'lieu', 'adresse', 'description', 'latitude', 'longitude', 'avis_confirmes', 'avis_infirmes', 'abus', 'statut', 'masque', 'photo', 'cree_le'];
+    const rows = reports.map(r => [r.id, domains[r.domain].long, r.title, catOf(r).label, sevOf(r.domain, r.severity).label, r.place, r.address, r.description, r.lat, r.lng, r.up, r.down, r.flags, output.status({ ...r, hidden: false }).toLowerCase(), r.hidden ? 'oui' : 'non', r.photos.length ? `${r.photos.filter(p => p.approved).length} validée(s), ${r.photos.filter(p => !p.approved).length} en attente` : 'non', r.createdAt]);
+    docs.save(output.csv([head, ...rows]), 'signalements-pithiviers.csv');
+  });
+
+  /* Personnes invitées dans l'onglet « Projets » */
+  async function renderAccess() {
+    try {
+      const list = await api.listAccess();
+      $('#adminAccess').innerHTML = list.length ? list.filter(a => EMAIL.test(a.email)).map(a => `<div class="admin-item"><div><b>${esc(a.email)}</b><span class="meta2">${a.can_edit ? 'Voit et modifie les projets' : 'Voit les projets, sans les modifier'}</span></div>
+        <div class="btns"><select data-access="${esc(a.email)}" aria-label="Droits de ${esc(a.email)}"><option value="0"${a.can_edit ? '' : ' selected'}>Lecture</option><option value="1"${a.can_edit ? ' selected' : ''}>Lecture et modification</option></select><button class="btn small" type="button" data-invite="${esc(a.email)}">Prévenir par e-mail</button><button class="btn small danger" type="button" data-unaccess="${esc(a.email)}">Retirer</button></div></div>`).join('') : '<span class="hint">Personne d’invité : seuls les administrateurs voient les projets.</span>';
+    } catch (e) { $('#adminAccess').innerHTML = `<span class="hint">${api.ready() ? esc(e.message) : 'À activer : lance « A-LANCER.sql » dans Supabase.'}</span>`; }
+  }
+  $('#accessForm').addEventListener('submit', ev => {
+    ev.preventDefault(); const mail = $('#acMail').value.trim().toLowerCase(), err = $('#acErr'); err.textContent = '';
+    if (!EMAIL.test(mail) || mail.length > 254) return void (err.textContent = 'Adresse e-mail invalide.');
+    guarded(async () => { await api.setAccess(mail, $('#acRight').value === '1'); $('#acMail').value = ''; await renderAccess(); toast('Accès donné. La personne doit se connecter avec cette adresse.'); });
   });
 
   async function renderAdmin() {
-    renderStats();
+    renderStats(); renderAccess(); api.cleanDocs().catch(() => {});
     const pend = reports.flatMap(r => r.photos.filter(p => !p.approved).map(p => ({ r, p })));
     $('#admPhotoCount').textContent = pend.length ? `(${pend.length})` : '';
     $('#adminPhotos').innerHTML = pend.length ? pend.map(({ r, p }) => `<div class="admin-item photo-item"><img class="photo" src="${esc(p.url)}" alt="Photo à valider" loading="lazy" referrerpolicy="no-referrer">
@@ -788,13 +981,13 @@
     const flagged = reports.filter(r => r.hidden || r.flags > 0 || (r.status === 'resolved' && r.resolvedBy === 'votes'));
     $('#admFlagCount').textContent = flagged.length ? `(${flagged.length})` : '';
     $('#adminFlagged').innerHTML = flagged.length ? flagged.map(repRow).join('') : '<span class="hint">Rien à examiner pour le moment.</span>';
-    const all = reports.filter(r => !flagged.includes(r)).sort(SORTS[admSort] || newest).slice(0, 100);
-    $('#adminAll').innerHTML = all.length ? all.map(repRow).join('') : `<span class="hint">${flagged.length ? 'Aucun autre signalement : tous sont déjà dans « À examiner » ci-dessus.' : 'Aucun signalement.'}</span>`;
+    const all = reports.filter(r => inTab(r) && !flagged.includes(r)).sort(SORTS[admSort] || newest).slice(0, 100);
+    $('#adminAll').innerHTML = all.length ? all.map(repRow).join('') : `<span class="hint">${flagged.length ? 'Rien d’autre dans cet onglet.' : 'Aucune fiche dans cet onglet.'}</span>`;
     try {
       const users = await api.adminListUsers();
       $('#adminUsers').innerHTML = users.length ? users.map(u => {
         const id = isUuid(u.id) ? u.id : '', self = id === user.id;
-        return `<div class="admin-item"><div><b>${esc(u.display_name || 'Sans pseudo')}</b><span class="meta2">${esc(u.email || '')} · ${Number(u.reports_count) || 0} signalement(s)</span></div>
+        return `<div class="admin-item"><div><b>${esc(u.display_name || 'Sans pseudo')}</b><span class="meta2">${esc(u.email || '')} · ${Number(u.reports_count) || 0} fiche(s)</span></div>
           <div class="btns"><select data-role="${esc(id)}" aria-label="Rôle"${self ? ' disabled' : ''}><option value="user"${u.role === 'user' ? ' selected' : ''}>Utilisateur</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Administrateur</option></select>
           ${self ? '' : `<button class="btn small danger" type="button" data-deluser="${esc(id)}">Supprimer</button>`}</div></div>`;
       }).join('') : '<span class="hint">Aucun compte.</span>';
@@ -807,6 +1000,9 @@
   $('#dlgAdmin').addEventListener('click', ev => {
     const sh = ev.target.closest('[data-show]');                       // « Afficher » : on va sur le point et on ouvre sa fiche
     if (sh) { const id = sh.dataset.id; if (!isUuid(id)) return; $('#dlgAdmin').close(); select(id); return; }
+    const un = ev.target.closest('[data-unaccess]'), iv = ev.target.closest('[data-invite]');
+    if (un) return void guarded(async () => { const m = un.dataset.unaccess; if (!await ask({ title: 'Retirer cet accès ?', text: `${m} ne verra plus aucun projet, dès maintenant.`, tone: 'warn', ok: 'Retirer' })) return; await api.removeAccess(m); await renderAccess(); toast('Accès retiré.'); });
+    if (iv) { const a = document.createElement('a'); a.href = `mailto:${encodeURIComponent(iv.dataset.invite).replace('%40', '@')}?subject=${encodeURIComponent('Accès aux projets de Pithiviers')}&body=${encodeURIComponent(`Bonjour,\r\n\r\nVous avez maintenant accès à l’onglet « Projets » du site Pithiviers Signalements.\r\n\r\n1. Ouvrez ${location.origin + location.pathname}\r\n2. Touchez le bouton « Mon compte » en haut à droite.\r\n3. Créez un compte avec cette adresse e-mail (${iv.dataset.invite}) et validez le code reçu.\r\n\r\nL’onglet « Projets » apparaît alors en haut du site.\r\n\r\nCordialement,`)}`; return a.click(); }
     const ph = ev.target.closest('[data-ph]');
     if (ph) {
       const id = ph.dataset.id, pid = ph.dataset.pid; if (!isUuid(id) || !isUuid(pid)) return;
@@ -823,7 +1019,7 @@
         await loadAll();
       } else {
         const id = a.dataset.id, act = a.dataset.adm; if (!isUuid(id)) return;
-        if (act === 'delete') { if (!await ask({ title: 'Supprimer ce signalement ?', text: 'Il sera supprimé définitivement, avec ses photos. Pour seulement le cacher, utilise « Masquer ».', tone: 'danger', ok: 'Supprimer' })) return; await api.deleteReport(id); }
+        if (act === 'delete') { if (!await ask({ title: 'Supprimer cette fiche ?', text: 'Elle sera supprimée définitivement, avec ses photos et ses documents. Pour seulement le cacher, utilise « Masquer ».', tone: 'danger', ok: 'Supprimer' })) return; await api.deleteReport(id); }
         else if (act === 'clear') {                                      // alerte sans fondement : la base remet le compteur à zéro au réaffichage
           await api.updateReport(id, { hidden: true }); replace(await api.updateReport(id, { hidden: false })); toast('Alertes effacées, le signalement reste en ligne.');
         }
@@ -834,6 +1030,7 @@
     });
   });
   $('#dlgAdmin').addEventListener('change', ev => {
+    const ac = ev.target.closest('[data-access]'); if (ac) return void guarded(async () => { try { await api.setAccess(ac.dataset.access, ac.value === '1'); toast('Droits mis à jour.'); } finally { await renderAccess(); } });
     const s = ev.target.closest('[data-role]'); if (!s || !isUuid(s.dataset.role)) return;
     guarded(async () => {
       const up = s.value === 'admin';
@@ -848,7 +1045,7 @@
   /* ========= Divers ========= */
   document.querySelectorAll('dialog').forEach(d => {
     // Clic à côté = fermer, sauf dans les fenêtres où on écrit (un doigt qui glisse ferait tout perdre).
-    const typing = ['dlgForm', 'dlgAccount'].includes(d.id);
+    const typing = ['dlgForm', 'dlgAccount', 'dlgMail'].includes(d.id);
     d.addEventListener('click', ev => { if ((ev.target === d && !typing) || ev.target.closest('[data-close]')) d.close(); });
   });
 
@@ -930,7 +1127,8 @@
     { t: 'Deux pouces pour confirmer', html: `<div class="help-art"><div class="votes demo"><span class="vote up" aria-hidden="true">${ico.up}<span>Toujours dégradé</span></span><span class="vote down" aria-hidden="true">${ico.down}<span>Réparé ou faux</span></span></div></div>
       <p><b>Toujours dégradé</b> : tu as vu le problème, il est encore là.<br><b>Réparé ou faux</b> : c’est réglé, ou le signalement est une erreur.</p><p>Un seul avis par personne, que tu peux changer à tout moment. Si quelqu’un a déjà signalé le même problème, confirme-le au lieu d’en créer un deuxième.</p>` },
     { t: 'L’indice de confiance', html: `<div class="help-art trusts"><div>${meter(1)}<span>À confirmer</span></div><div>${meter(2)}<span>Confirmé</span></div><div>${meter(3)}<span>Très fiable</span></div></div>
-      <p>La jauge se remplit quand les 👍 dépassent les 👎. Quand les 👎 l’emportent nettement, le signalement passe automatiquement en « réparé », puis il est supprimé 24 h plus tard.</p><p>Un contenu abusif signalé par plusieurs personnes est masqué.</p>` }
+      <p>La jauge se remplit quand les 👍 dépassent les 👎. Quand les 👎 l’emportent nettement, le signalement passe automatiquement en « réparé », puis il est supprimé 24 h plus tard.</p><p>Un contenu abusif signalé par plusieurs personnes est masqué.</p>` },
+    { t: 'Les onglets et les outils', html: `<p>En haut, change d’onglet : <b>Voirie</b>, <b>Bâtiments municipaux</b> ou <b>Bâtiments privés</b>.</p><p>En bas à droite de la carte, tu peux zoomer, afficher la photo aérienne ou le cadastre, et mesurer une distance ou une surface.</p><p><b>Liste</b> donne le résumé de l’onglet, du plus important au moins important, à enregistrer en PDF.</p>` }
   ];
   let helpIdx = 0;
   function paintHelp() {
@@ -959,7 +1157,7 @@
     const m = /^#r=(.+)$/.exec(location.hash); if (!m) return;
     let id; try { id = decodeURIComponent(m[1]); } catch { return; }
     if (isUuid(id) && reports.some(r => r.id === id && canSee(r))) return select(id);
-    setHash(null); toast('Ce signalement n’est plus en ligne : il a été réparé ou supprimé.', 'info');
+    setHash(null); toast(user.anonymous ? 'Cette fiche n’est plus en ligne, ou elle est réservée aux personnes connectées.' : 'Cette fiche n’est plus en ligne, ou tu n’y as pas accès.', 'info');
   }
   addEventListener('hashchange', openFromHash);
 
@@ -987,6 +1185,6 @@
   const cleanUrl = () => { if (back.confirmed || back.recovery || back.error || /[?&]code=/.test(location.search)) { try { history.replaceState(null, '', location.pathname); } catch { /* file:// */ } } };
 
   /* ========= Démarrage ========= */
-  renderChips(); render(); layoutSheet();
+  paintTabs(); renderChips(); render(); layoutSheet();
   api.init().finally(() => { starting = false; }).then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).catch(e => toast(e && e.message ? e.message : 'Connexion au serveur impossible.', 'error'));
 })();

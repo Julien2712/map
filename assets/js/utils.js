@@ -80,15 +80,18 @@ Pith.utils = (() => {
   /* PDF : chaque page devient une image, dans le navigateur. Le PDF lui-même n'est jamais envoyé (il peut contenir
      du code, des fichiers cachés ou le nom de son auteur). L'outil (pdf.js de Mozilla) n'est chargé que si on en choisit un. */
   const isPdf = f => !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
-  async function pdfToImages(file, max) {
-    if (file.size > 20 * 1024 * 1024) throw new Error('PDF trop lourd (20 Mo maximum).');
-    const data = new Uint8Array(await file.arrayBuffer());
-    if (!new TextDecoder('latin1').decode(data.subarray(0, 1024)).includes('%PDF-')) throw new Error('Ce fichier n’est pas un vrai PDF.');
+  async function pdfLib() {
     const base = new URL('assets/vendor/pdfjs/', location.origin + location.pathname.replace(/[^/]*$/, '')).href;
     let lib;
     try { lib = await import(base + 'pdf.js'); } catch { throw new Error('Impossible d’ouvrir les PDF sur ce navigateur : envoie plutôt une photo ou une capture.'); }
     lib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.js';
-    const task = lib.getDocument({ data, isEvalSupported: false, enableXfa: false, useWasm: false, wasmUrl: base + 'wasm/', standardFontDataUrl: base + 'fonts/', maxImageSize: 60e6 });
+    return { lib, options: { isEvalSupported: false, enableXfa: false, useWasm: false, wasmUrl: base + 'wasm/', standardFontDataUrl: base + 'fonts/', maxImageSize: 60e6 } };
+  }
+  async function pdfToImages(file, max) {
+    if (file.size > 20 * 1024 * 1024) throw new Error('PDF trop lourd (20 Mo maximum).');
+    const data = new Uint8Array(await file.arrayBuffer());
+    if (!new TextDecoder('latin1').decode(data.subarray(0, 1024)).includes('%PDF-')) throw new Error('Ce fichier n’est pas un vrai PDF.');
+    const { lib, options } = await pdfLib(), task = lib.getDocument({ data, ...options });
     let late; const limit = new Promise((_, no) => { late = setTimeout(() => no(new Error('Ce PDF est trop long à lire, essaie une capture d’écran.')), 40000); });
     const work = async () => {
       const doc = await task.promise, blobs = [];
@@ -133,5 +136,5 @@ Pith.utils = (() => {
       if (up) toastEnd = setTimeout(() => { try { t.hidePopover(); } catch { /* déjà fermée */ } }, 300);
     }, Math.min(8000, Math.max(3500, text.length * 70)));
   }
-  return { $, iso, addDays, todayISO, esc, uid, isUuid, reverseAddress, ago, fmtDate, safeGet, safeSet, safeDel, distance, sha256, compressImage, isPdf, pdfToImages, toast };
+  return { $, iso, addDays, todayISO, esc, uid, isUuid, reverseAddress, ago, fmtDate, safeGet, safeSet, safeDel, distance, sha256, compressImage, isPdf, pdfLib, pdfToImages, toast };
 })();

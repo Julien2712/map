@@ -3,7 +3,7 @@
    Ces contrôles reflètent ceux de la base de données ; ceux de la base font foi.
    On ne fait jamais confiance non plus aux données reçues : tout passe par fromRow(). */
 Pith.model = (() => {
-  const { config, cats, severities, utils } = Pith;
+  const { config, domains, severities, criteria, utils } = Pith;
 
   // Caractères de contrôle, espaces invisibles et inversions de sens de lecture (bidi) : refusés.
   const BAD = /[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁠-⁤⁦-⁩﻿]/;
@@ -28,14 +28,63 @@ Pith.model = (() => {
     const p = text(input.place, 'place');            if (!p.ok) return { error: p.error };
     const d = text(input.description, 'description', true); if (!d.ok) return { error: d.error };
     const a = text(input.address, 'address'); if (!a.ok) return { error: a.error };
-    if (!own(cats, input.category)) return { error: 'Choisis un type de problème.' };
+    if (!own(domains, input.domain)) return { error: 'Onglet inconnu.' };
+    if (!own(domains[input.domain].cats, input.category)) return { error: 'Choisis un type.' };
     const sev = Number(input.severity);
-    if (!own(severities, sev)) return { error: 'Indique la gravité.' };
+    if (!own(severities, sev)) return { error: input.domain === 'voirie' ? 'Indique la gravité.' : input.domain.startsWith('projet') ? 'Indique la priorité.' : 'Indique l’importance.' };
     const lat = Number(input.lat), lng = Number(input.lng);
-    if (!isFinite(lat) || !isFinite(lng) || input.lat === '' || input.lat == null) return { error: 'Place le problème sur la carte (ou utilise « Ma position »).' };
+    if (!isFinite(lat) || !isFinite(lng) || input.lat === '' || input.lat == null) return { error: 'Choisis un endroit sur la carte (ou utilise « Ma position »).' };
     if (!config.BOUNDS.contains([lat, lng])) return { error: 'Cet endroit est en dehors de Pithiviers.' };
-    return { data: { title: t.value, category: input.category, severity: sev, place: p.value, address: a.value || null, description: d.value || null, lat, lng } };
+    const g = input.geom ? geom(input.geom) : null; if (input.geom && !g) return { error: 'Le tracé sort de Pithiviers ou a trop de points : recommence-le.' };
+    return { data: { domain: input.domain, geom: g, title: t.value, category: input.category, severity: sev, place: p.value, address: a.value || null, description: d.value || null, lat, lng } };
   }
+
+  /* Ligne ou zone dessinée : { type: 'line' | 'area', pts: [[lat, lng], …] }, 100 points maximum. Renvoie une copie propre, ou null. */
+  function geom(g) {
+    if (!g || typeof g !== 'object' || (g.type !== 'line' && g.type !== 'area') || !Array.isArray(g.pts)) return null;
+    if (g.pts.length > 100 || g.pts.length < (g.type === 'area' ? 3 : 2)) return null;
+    const pts = [];
+    for (const p of g.pts) {
+      if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== 'number' || typeof p[1] !== 'number' || !config.BOUNDS.contains(p)) return null;
+      pts.push([+p[0].toFixed(7), +p[1].toFixed(7)]);
+    }
+    return { type: g.type, pts };
+  }
+
+  /* Critères d'une fiche : seules les cases prévues dans config.js sont gardées, chacune avec son format. */
+  const fieldsOf = domain => (criteria[domain] || []).flatMap(g => g.fields);
+  function details(domain, raw, strict) {
+    const out = {}; if (!raw || typeof raw !== 'object') return strict ? { data: out } : out;
+    for (const f of fieldsOf(domain)) {
+      const v = own(raw, f.k) ? String(raw[f.k] ?? '').normalize('NFC').replace(/\r\n?/g, '\n').trim() : ''; if (!v) continue;
+      const max = f.type === 'area' ? 900 : 140;
+      let err = '';
+      if (/[<>]/.test(v) || BAD.test(v)) err = 'caractères non autorisés (< et >).';
+      else if (v.length > max) err = `${max} caractères maximum.`;
+      else if (f.type === 'select' && !f.options.includes(v)) err = 'choix inconnu.';
+      else if (f.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) err = 'date invalide.';
+      else if (f.type === 'm2' || f.type === 'eur') {
+        const n = Number(v.replace(/[\s\u00a0\u202f€]|m²|m2/gi, '').replace(',', '.'));
+        if (!isFinite(n) || n < 0 || n > 1e10) err = 'écris un nombre.'; else { out[f.k] = Math.round(n * 100) / 100; continue; }
+      }
+      if (err) { if (strict) return { error: `${f.label} : ${err}` }; continue; }
+      out[f.k] = v;
+    }
+    return strict ? { data: out } : out;
+  }
+  const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+  /* Valeur telle qu'on la lit : « 1 250 m² », « 12/03/2027 »… */
+  function show(f, v) {
+    if (f.type === 'm2') return nf.format(v) + ' m²';
+    if (f.type === 'eur') return nf.format(v) + ' €';
+    if (f.type === 'date') return v.split('-').reverse().join('/');
+    return String(v);
+  }
+
+  /* Documents joints */
+  const DOC_PATH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|docx|xlsx|pptx|doc|xls|ppt)$/;
+  const docRow = d => d && utils.isUuid(d.id) && typeof d.path === 'string' && DOC_PATH.test(d.path)
+    ? { id: d.id, path: d.path, ext: d.path.split('.').pop(), name: String(d.name || 'Document').slice(0, 120), size: Math.max(0, Number(d.size) || 0), isPublic: d.is_public === true } : null;
 
   /* Adresse d'une photo, uniquement si elle respecte un format strict (jamais d'URL libre venant du serveur). */
   const PATH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
@@ -62,7 +111,7 @@ Pith.model = (() => {
     const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
     const num = v => Number.isFinite(Number(v)) ? Number(v) : 0;
     const o = {
-      id: r.id, title: str(r.title, 80), category: r.category, severity: Number(r.severity),
+      id: r.id, domain: own(domains, r.domain) ? r.domain : 'voirie', geom: geom(r.geom), title: str(r.title, 80), category: r.category, severity: Number(r.severity),
       place: str(r.place, 80), address: str(r.address, 160), description: r.description ? str(r.description, 500) : '',
       lat: Number(r.lat), lng: Number(r.lng),
       up: Math.max(0, num(r.up_count ?? r.up)), down: Math.max(0, num(r.down_count ?? r.down)),
@@ -73,7 +122,7 @@ Pith.model = (() => {
       resolvedAt: r.resolved_at || r.resolvedAt ? str(r.resolved_at ?? r.resolvedAt, 40) : '',
       createdAt: str(r.created_at ?? r.createdAt, 40), updatedAt: str(r.updated_at ?? r.updatedAt, 40)
     };
-    if (!utils.isUuid(o.id) || !o.title || !own(cats, o.category) || !own(severities, o.severity)) return null;
+    if (!utils.isUuid(o.id) || !o.title || !own(domains[o.domain].cats, o.category) || !own(severities, o.severity)) return null;
     if (!isFinite(o.lat) || !isFinite(o.lng) || !config.BOUNDS.contains([o.lat, o.lng])) return null;
     if (isNaN(new Date(o.createdAt).getTime())) o.createdAt = new Date().toISOString();
     return o;
@@ -86,5 +135,5 @@ Pith.model = (() => {
     return { level, label: ['', 'À confirmer', 'Confirmé', 'Très fiable'][level] };
   }
 
-  return { validate, fromRow, confidence, text, PATH };
+  return { validate, fromRow, confidence, text, PATH, geom, details, fieldsOf, show, docRow, DOC_PATH };
 })();

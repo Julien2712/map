@@ -6,10 +6,13 @@ Pith.backends = Pith.backends || {};
 Pith.backends.supabase = (() => {
   const { config, model, utils } = Pith;
   const COLS = 'id,title,category,severity,place,address,description,lat,lng,up_count,down_count,flag_count,status,resolved_by,resolved_at,hidden,created_at,updated_at';
+  let ready = true;                                                       // faux tant que « A-LANCER.sql » n'a pas été lancé : seul l'onglet Voirie marche alors
+  const cols = () => ready ? COLS + ',domain,geom' : COLS;
+  const missing = e => !!e && (/^(42703|42P01|PGRST202|PGRST204|PGRST205)$/.test(e.code || '') || /does not exist|schema cache/i.test(e.message || ''));
   const listeners = [];
   // Avant init() (ou si la bibliothèque n'a pas pu se charger), toute action renvoie un message clair.
   let sb = new Proxy({}, { get() { throw new Error('Connexion au serveur impossible. Recharge la page.'); } });
-  let pendingSignup = null, cur = { id: null, anonymous: true, email: null, role: null, name: null };
+  let pendingSignup = null, cur = { id: null, anonymous: true, email: null, role: null, name: null, level: 0 };
 
   // Traduit les erreurs techniques en messages clairs (les messages de la base sont déjà en français).
   function fail(error, fallback) {
@@ -33,13 +36,15 @@ Pith.backends.supabase = (() => {
   async function refreshUser() {
     const { data } = await sb.auth.getSession();
     const u = data && data.session && data.session.user;
-    if (!u) { cur = { id: null, anonymous: true, email: null, role: null, name: null }; return; }
-    cur = { id: u.id, anonymous: !!u.is_anonymous, email: u.email || null, role: null, name: null };
+    if (!u) { cur = { id: null, anonymous: true, email: null, role: null, name: null, level: 0 }; return; }
+    cur = { id: u.id, anonymous: !!u.is_anonymous, email: u.email || null, role: null, name: null, level: 0 };
     if (!cur.anonymous) {
       const read = () => sb.from('profiles').select('role,display_name').eq('id', u.id).maybeSingle();
       let p = await read();
       if (!p.data) { await sb.rpc('complete_signup'); p = await read(); }  // crée le profil la 1re fois seulement
       if (p.data) { cur.role = p.data.role === 'admin' ? 'admin' : 'user'; cur.name = p.data.display_name || null; }
+      const a = await sb.rpc('my_access');                                 // 0 = public, 1 = invité (lecture), 2 = peut modifier ou admin
+      cur.level = a.error ? (cur.role === 'admin' ? 2 : 0) : [0, 1, 2].includes(a.data) ? a.data : 0;
     }
   }
   /* La session anonyme n'est créée qu'à la 1re action (signaler, voter…), pas à la simple visite :
@@ -75,7 +80,7 @@ Pith.backends.supabase = (() => {
     for (const x of ph) { if (!by.has(x.report_id)) by.set(x.report_id, []); by.get(x.report_id).push({ id: x.id, path: x.path, approved: x.approved === true, signed: (signed.get(x.path) || {}).url }); }
     return list.map(r => model.fromRow({ ...r, photos: by.get(r.id) || [] })).filter(Boolean);
   }
-  const one = async id => (await withPhotos([check(await sb.from('reports').select(COLS).eq('id', id).single())]))[0];
+  const one = async id => (await withPhotos([check(await sb.from('reports').select(cols()).eq('id', id).single())]))[0];
 
   return {
     name: 'supabase',
@@ -92,9 +97,50 @@ Pith.backends.supabase = (() => {
     onAuthChange(f) { listeners.push(f); },
 
     async listReports() {
-      const r = await sb.from('reports').select(COLS).order('created_at', { ascending: false }).limit(1000);
-      return withPhotos(check(r, 'Impossible de charger les signalements.'));
+      const get = f => f(sb.from('reports').select(cols())).order('created_at', { ascending: false }).limit(1000);
+      if (ready) {                                                         // la voirie à part : beaucoup de signalements ne doivent pas chasser les bâtiments et les projets
+        const [a, b] = await Promise.all([get(q => q.eq('domain', 'voirie')), get(q => q.neq('domain', 'voirie'))]);
+        if (!missing(a.error)) return withPhotos([...check(a, 'Impossible de charger les signalements.'), ...check(b, 'Impossible de charger les signalements.')]);
+        ready = false;
+      }
+      return withPhotos(check(await get(q => q), 'Impossible de charger les signalements.'));
     },
+    ready() { return ready; },
+
+    /* Critères et documents des fiches demandées : Map id → { details, docs }. La base ne renvoie que ce qu'on a le droit de voir. */
+    async sheets(ids) {
+      const out = new Map(ids.map(id => [id, { details: null, docs: [] }]));
+      if (!ready) return out;
+      await Promise.all(chunks(ids.filter(utils.isUuid), 100).map(async part => {
+        const [d, f] = await Promise.all([sb.from('report_details').select('report_id,data').in('report_id', part), sb.from('report_documents').select('id,report_id,path,name,size,is_public').in('report_id', part).order('created_at')]);
+        for (const x of check(d, 'Impossible de charger la fiche.')) if (out.has(x.report_id)) out.get(x.report_id).details = x.data;
+        for (const x of check(f, 'Impossible de charger les documents.')) { const k = model.docRow(x); if (k && out.has(x.report_id)) out.get(x.report_id).docs.push(k); }
+      }));
+      return out;
+    },
+    async saveDetails(id, data) { check(await sb.from('report_details').upsert({ report_id: id, data }, { onConflict: 'report_id' }), 'Critères non enregistrés.'); },
+    async addDoc(id, file, name, ext, mime, isPublic) {
+      const path = `${cur.id}/${utils.uid()}.${ext}`, box = sb.storage.from('report-docs');
+      const up = await box.upload(path, file, { contentType: mime, upsert: false });
+      if (up.error) throw new Error(/exceeded|too large|size/i.test(up.error.message || '') ? 'Document trop lourd (20 Mo maximum).' : 'Envoi du document impossible.');
+      const r = await sb.from('report_documents').insert({ report_id: id, path, name, size: file.size, is_public: !!isPublic });
+      if (r.error) { await box.remove([path]).catch(() => {}); throw fail(r.error, 'Impossible d’ajouter le document.'); }
+    },
+    async setDocPublic(doc, on) { const r = check(await sb.from('report_documents').update({ is_public: !!on }).eq('id', doc.id).select('id'), 'Changement impossible.'); if (!r.length) throw new Error('Action non autorisée.'); },
+    async removeDoc(doc) {
+      const r = check(await sb.from('report_documents').delete().eq('id', doc.id).select('id'), 'Impossible de retirer le document.'); if (!r.length) throw new Error('Action non autorisée.');
+      await sb.storage.from('report-docs').remove([doc.path]).catch(() => {});
+    },
+    async docBlob(doc) {
+      const r = await sb.storage.from('report-docs').download(doc.path);
+      if (r.error || !r.data) throw new Error('Document introuvable, ou tu n’as plus le droit de le voir.');
+      return r.data;
+    },
+    /* Fichiers dont la fiche a été supprimée : effacés quand un administrateur ouvre l'administration. */
+    async cleanDocs() { if (!ready) return; const r = await sb.rpc('doc_orphans'), ok = (r.data || []).filter(p => typeof p === 'string' && model.DOC_PATH.test(p)); if (ok.length) await sb.storage.from('report-docs').remove(ok).catch(() => {}); },
+    async listAccess() { return check(await sb.from('project_access').select('email,can_edit,created_at').order('created_at'), 'Liste des accès indisponible.'); },
+    async setAccess(email, canEdit) { check(await sb.from('project_access').upsert({ email, can_edit: !!canEdit }, { onConflict: 'email' }), 'Invitation impossible.'); },
+    async removeAccess(email) { check(await sb.from('project_access').delete().eq('email', email), 'Retrait impossible.'); },
     async myReportIds() { if (ghost()) return new Set(); const r = check(await sb.from('report_owners').select('report_id')); return new Set(r.map(x => x.report_id).filter(utils.isUuid)); },
     async myVotes() { if (ghost()) return new Map(); const r = check(await sb.from('report_votes').select('report_id,value')); return new Map(r.filter(x => utils.isUuid(x.report_id)).map(x => [x.report_id, x.value === -1 ? -1 : 1])); },
     async myFlags() { if (ghost()) return new Set(); const r = check(await sb.from('report_flags').select('report_id')); return new Set(r.map(x => x.report_id).filter(utils.isUuid)); },
@@ -130,21 +176,24 @@ Pith.backends.supabase = (() => {
     },
     async createReport(d) {
       await ensureSession();
-      const r = await sb.from('reports').insert({ title: d.title, category: d.category, severity: d.severity, place: d.place, address: d.address ?? null, description: d.description, lat: d.lat, lng: d.lng }).select(COLS).single();
-      return model.fromRow(check(r, 'Impossible d’enregistrer le signalement.'));
+      const r = await sb.from('reports').insert({ title: d.title, category: d.category, severity: d.severity, place: d.place, address: d.address ?? null, description: d.description, lat: d.lat, lng: d.lng, ...(ready ? { domain: d.domain, geom: d.geom } : {}) }).select(cols()).single();
+      let row = check(r, 'Impossible d’enregistrer.');
+      if (row.domain === 'prive' && cur.level < 2) row = { ...row, hidden: true };   // la base vient de le mettre en attente d'accord
+      return model.fromRow(row);
     },
     async updateReport(id, patch) {
-      const allowed = ['title', 'category', 'severity', 'place', 'address', 'description', 'lat', 'lng', 'status', 'hidden'];
+      const allowed = ['title', 'category', 'severity', 'place', 'address', 'description', 'lat', 'lng', 'status', 'hidden', ...(ready ? ['geom'] : [])];
       const p = {}; for (const k of allowed) if (k in patch) p[k] = patch[k];
-      const r = check(await sb.from('reports').update(p).eq('id', id).select(COLS), 'Impossible de modifier.');
+      const r = check(await sb.from('reports').update(p).eq('id', id).select(cols()), 'Impossible de modifier.');
       if (!r.length) throw new Error('Action non autorisée.');
       return (await withPhotos([r[0]]))[0];
     },
     async deleteReport(id) {
       const olds = ((await sb.from('report_photos').select('path').eq('report_id', id)).data || []).map(x => x.path);
+      const files = ready ? ((await sb.from('report_documents').select('path').eq('report_id', id)).data || []).map(x => x.path) : [];
       const r = check(await sb.from('reports').delete().eq('id', id).select('id'), 'Impossible de supprimer.');
       if (!r.length) throw new Error('Action non autorisée.');
-      this.removePhotos(olds);
+      this.removePhotos(olds); if (files.length) sb.storage.from('report-docs').remove(files).catch(() => {});
     },
     async vote(id, value) {
       await ensureSession();
@@ -156,13 +205,13 @@ Pith.backends.supabase = (() => {
       await ensureSession();
       const r = await sb.from('report_flags').insert({ report_id: id, user_id: cur.id });
       if (r.error && r.error.code !== '23505') throw fail(r.error, 'Impossible de signaler.');
-      const g = await sb.from('reports').select(COLS).eq('id', id).maybeSingle();
+      const g = await sb.from('reports').select(cols()).eq('id', id).maybeSingle();
       return g.data ? (await withPhotos([g.data]))[0] : null;
     },
-    async nearby(lat, lng, radius) {
-      const r = check(await sb.rpc('nearby_reports', { p_lat: lat, p_lng: lng, p_radius: radius }));
-      return r.map(x => ({ id: x.id, title: String(x.title).slice(0, 80), category: x.category, severity: Number(x.severity), place: String(x.place).slice(0, 80), up: Number(x.up_count) || 0, down: Number(x.down_count) || 0, distance: Number(x.distance_m) || 0 }))
-        .filter(x => utils.isUuid(x.id) && Pith.cats[x.category] && Pith.severities[x.severity]);
+    async nearby(lat, lng, radius, domain) {
+      const r = check(ready ? await sb.rpc('nearby_in', { p_lat: lat, p_lng: lng, p_radius: radius, p_domain: domain }) : await sb.rpc('nearby_reports', { p_lat: lat, p_lng: lng, p_radius: radius }));
+      return r.map(x => ({ id: x.id, domain, title: String(x.title).slice(0, 80), category: x.category, severity: Number(x.severity), place: String(x.place).slice(0, 80), up: Number(x.up_count) || 0, down: Number(x.down_count) || 0, distance: Number(x.distance_m) || 0 }))
+        .filter(x => utils.isUuid(x.id) && Pith.domains[domain].cats[x.category] && Pith.severities[x.severity]);
     },
 
     async signUp({ email, password, displayName }) {
