@@ -639,3 +639,31 @@ dialog>.dlg{margin:14px 0;padding-top:10px;padding-bottom:10px;max-height:calc(1
 .lb-zoom::before,.lb-zoom::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:3px;margin:-1.5px 0 0 -9px;border-radius:2px;background:currentColor}
 .lb-zoom::after{transform:rotate(90deg)}
 .lb-zoom.on::after{display:none}
+
+/* Fiche en grand (PC) */
+.grow{position:absolute;top:50px;right:10px}
+.grow svg{width:16px;height:16px}
+@media (max-width:760px){.grow{display:none}}
+@media (min-width:761px){.card h2{padding-right:40px}}
+.dlg-big .card h2{padding-right:0}
+.dlg-big .tag-row{padding-right:84px}
+.card .meta span>span{display:block}
+.gallery .photo{outline:1px solid var(--line);outline-offset:-1px}
+.dlg-big{width:min(620px,calc(100% - 48px));max-height:calc(100% - 48px)}
+.dlg-big:has(.has-ph){width:min(1120px,calc(100% - 48px))}
+.dlg-big[open]{display:flex;flex-direction:column}
+.dlg-big .card{position:relative;inset:auto;width:auto;max-height:none;flex:1;min-height:0;overflow:auto;display:block;border:0;border-radius:0;box-shadow:none;background:none}
+.dlg-big .card-inner{padding:24px 28px 26px}
+.dlg-big .close{top:20px;right:20px}.dlg-big .grow{top:20px;right:62px}
+.dlg-big h2{font-size:32px;margin:10px 0 12px}
+.dlg-big .meta{font-size:15.5px}
+.dlg-big .desc{font-size:16.5px;line-height:1.55}
+.dlg-big .trust-head{font-size:15px}
+.dlg-big .card-actions .act-group .btn{min-height:44px;font-size:14px}
+.dlg-big .has-ph .card-inner{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr);grid-template-rows:repeat(10,auto) 1fr;column-gap:32px}
+.dlg-big .has-ph .card-inner>*{grid-column:2;min-width:0}
+.dlg-big .has-ph .card-inner>.gallery{grid-column:1;grid-row:1 / -1;align-content:start;margin:0;grid-template-columns:repeat(3,1fr);gap:10px}
+.dlg-big .gallery .photo-wrap:first-child{grid-column:1 / -1}
+.dlg-big .gallery .photo-wrap:first-child .photo,.dlg-big .gallery.n1 .photo{width:100%;height:min(56vh,520px);max-height:none;object-fit:contain;background:var(--paper)}
+.dlg-big .gallery .photo-wrap:not(:first-child) .photo{height:130px;max-height:none}
+@media (max-width:900px){.dlg-big .has-ph .card-inner{display:block}.dlg-big .has-ph .card-inner>.gallery{margin:0 0 14px}}

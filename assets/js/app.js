@@ -158,15 +158,17 @@
     const r = reports.find(x => x.id === selectedId && canSee(x));
     const card = $('#card');
     document.body.classList.toggle('has-card', !!r);
-    if (!r) { card.innerHTML = ''; return; }
+    if (!r) { card.innerHTML = ''; if ($('#dlgBig').open) $('#dlgBig').close(); return; }
+    const big = $('#dlgBig').open;
     const c = cats[r.category], conf = model.confidence(r), mine = myIds.has(r.id), v = myVotes.get(r.id) || 0;
-    card.className = `float card cat-${r.category}`;
+    card.className = `float card cat-${r.category}${r.photos.some(p => p.url) ? ' has-ph' : ''}`;
     const state = r.hidden ? `<p class="banner-state"><b>Masqué.</b> ${isAdmin() ? 'Seuls son auteur et les administrateurs le voient.' : 'Il est en cours d’examen par un administrateur ; les autres ne le voient plus.'}</p>`
       : r.status === 'resolved'
       ? `<p class="banner-state">${r.resolvedBy === 'admin' ? 'Marqué comme réparé par l’administration.' : 'Probablement réparé : plusieurs personnes disent que ce n’est plus le cas.'} Il sera supprimé automatiquement dans ${purgeIn(r)} h.</p>`
       : r.status === 'progress' ? '<p class="banner-state prog"><b>Pris en charge.</b> L’administration du site s’en occupe ; il reste affiché jusqu’à la réparation.</p>' : '';
     card.innerHTML = `<div class="card-band"></div><div class="card-inner">
-      <button class="btn small icon close" type="button" data-act="close" aria-label="Fermer la fiche">✕</button>
+      <button class="btn small icon grow${big ? ' on' : ''}" type="button" data-act="big" aria-label="${big ? 'Réduire la fiche' : 'Voir en grand'}" title="${big ? 'Réduire la fiche' : 'Voir en grand'}"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${big ? 'M16 4l-5 5M11 5v4h4M4 16l5-5M9 15v-4H5' : 'M11 4h5v5M16 4l-5.500 5.500M9 16H4v-5M4 16l5.500-5.500'}"/></svg></button>
+      <button class="btn small icon close" type="button" data-act="close" aria-label="${big ? 'Fermer la grande fiche' : 'Fermer la fiche'}">✕</button>
       <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag(r)}</div>
       <h2>${esc(r.title)}</h2>
       <div class="meta">
@@ -294,17 +296,21 @@
   $('#search').addEventListener('input', ev => { filter.q = ev.target.value.trim().slice(0, 60); renderChips(); render(); });
   $('#list').addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) select(b.dataset.id); });
 
+  /* Fiche en grand (PC) : la même fiche est déplacée dans une fenêtre, avec les images à gauche et les infos à droite. */
+  function openBig() { $('#dlgBig').appendChild($('#card')); $('#dlgBig').showModal(); renderCard(); $('#card [data-act=big]').focus(); }
+  $('#dlgBig').addEventListener('close', () => { $('#panel').after($('#card')); renderCard(); });
   $('#card').addEventListener('click', ev => {
     const a = ev.target.closest('[data-act]'); if (!a) return;
     const r = reports.find(x => x.id === selectedId); if (!r) return;
     const act = a.dataset.act;
-    if (act === 'close') return deselect();
+    if (act === 'big') return $('#dlgBig').open ? $('#dlgBig').close() : openBig();
+    if (act === 'close') return $('#dlgBig').open ? $('#dlgBig').close() : deselect();
     if (act === 'share') {
       const url = location.origin + location.pathname + '#r=' + encodeURIComponent(r.id);
       if (navigator.share && matchMedia('(pointer:coarse)').matches) return navigator.share({ title: r.title, text: `${r.title} — ${r.place}`, url }).catch(() => {});
       return (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Lien copié.')).catch(() => toast(url, 'info'));
     }
-    if (act === 'edit') return openForm(r);
+    if (act === 'edit') { if ($('#dlgBig').open) $('#dlgBig').close(); return openForm(r); }
     guarded(async () => {
       if (act === 'up' || act === 'down') {
         const want = act === 'up' ? 1 : -1, cur = myVotes.get(r.id) || 0, next = cur === want ? 0 : want;
