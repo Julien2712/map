@@ -123,7 +123,7 @@ Pith.backends.supabase = (() => {
     async saveDetails(id, data) { check(await sb.from('report_details').upsert({ report_id: id, data }, { onConflict: 'report_id' }), 'Critères non enregistrés.'); },
     async addDoc(id, file, name, ext, mime, isPublic) {
       const path = `${cur.id}/${utils.uid()}.${ext}`, box = sb.storage.from('report-docs');
-      const up = await box.upload(path, file, { contentType: mime, upsert: false });
+      const up = await box.upload(path, new Blob([file], { type: mime }), { contentType: mime, upsert: false });
       if (up.error) throw new Error(/exceeded|too large|size/i.test(up.error.message || '') ? 'Document trop lourd (20 Mo maximum).' : 'Envoi du document impossible.');
       const r = await sb.from('report_documents').insert({ report_id: id, path, name, size: file.size, is_public: !!isPublic });
       if (r.error) { await box.remove([path]).catch(() => {}); throw fail(r.error, 'Impossible d’ajouter le document.'); }
@@ -141,7 +141,10 @@ Pith.backends.supabase = (() => {
     /* Fichiers dont la fiche a été supprimée : effacés quand un administrateur ouvre l'administration. */
     async cleanDocs() { if (!ready) return; const r = await sb.rpc('doc_orphans'), ok = (r.data || []).filter(p => typeof p === 'string' && model.DOC_PATH.test(p)); if (ok.length) await sb.storage.from('report-docs').remove(ok).catch(() => {}); },
     async listAccess() { return check(await sb.from('project_access').select('email,can_edit,created_at').order('created_at'), 'Liste des accès indisponible.'); },
-    async setAccess(email, canEdit) { check(await sb.from('project_access').upsert({ email, can_edit: !!canEdit }, { onConflict: 'email' }), 'Invitation impossible.'); },
+    async setAccess(email, canEdit) {                                        // l'adresse elle-même n'est jamais modifiable : on change les droits, ou on ajoute
+      const r = check(await sb.from('project_access').update({ can_edit: !!canEdit }).eq('email', email).select('email'), 'Invitation impossible.');
+      if (!r.length) check(await sb.from('project_access').insert({ email, can_edit: !!canEdit }), 'Invitation impossible.');
+    },
     async removeAccess(email) { check(await sb.from('project_access').delete().eq('email', email), 'Retrait impossible.'); },
     async myReportIds() { if (ghost()) return new Set(); const r = check(await sb.from('report_owners').select('report_id')); return new Set(r.map(x => x.report_id).filter(utils.isUuid)); },
     async myVotes() { if (ghost()) return new Map(); const r = check(await sb.from('report_votes').select('report_id,value')); return new Map(r.filter(x => utils.isUuid(x.report_id)).map(x => [x.report_id, x.value === -1 ? -1 : 1])); },

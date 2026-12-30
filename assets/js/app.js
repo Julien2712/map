@@ -187,25 +187,26 @@
   /* Critères de la fiche (administratif, technique…) */
   function critHtml(r) {
     const s = sheets.get(r.id); if (r.domain === 'voirie' || !s) return '';
+    if (s.failed) return '<p class="hint">Les critères n’ont pas pu être chargés. <button type="button" class="linkbtn" data-act="reload">Réessayer</button></p>';
     const parts = criteria[r.domain].map(g => {
       const f = g.fields.filter(x => s.details && s.details[x.k] !== undefined);
       return f.length ? `<section class="crit"><h3>${esc(g.title)}</h3><dl>${f.map(x => `<div${x.type === 'area' ? ' class="wide"' : ''}><dt>${esc(x.label)}</dt><dd>${esc(model.show(x, s.details[x.k]))}</dd></div>`).join('')}</dl></section>` : '';
     }).join('');
-    return parts || (isTeamUser() ? '<button class="btn small fill" type="button" data-act="edit">Compléter les critères</button>' : '');
+    return parts + (isTeamUser() && (!parts || !canEdit(r)) ? `<button class="btn small fill" type="button" data-act="edit">${parts ? 'Modifier' : 'Compléter'} les critères</button>` : '');
   }
   /* Documents joints */
   function docsHtml(r) {
-    const s = sheets.get(r.id), edit = isTeamUser() && api.ready(); if (!s || (!s.docs.length && !edit)) return '';
+    const s = sheets.get(r.id), edit = isTeamUser() && api.ready(); if (!s || s.failed || (!s.docs.length && !edit)) return '';
     return `<section class="docs"><h3>Documents${s.docs.length ? ` <span>${s.docs.length}</span>` : ''}</h3>
       ${s.docs.map(d => `<div class="doc"><button type="button" class="doc-open" data-doc="${esc(d.id)}" title="Voir le document"><i class="ext x-${esc(d.ext.slice(0, 3))}">${esc(d.ext)}</i><span><b>${esc(d.name)}</b><small>${esc(docs.fmtSize(d.size))}${team(r.domain) || !edit ? '' : d.isPublic ? ' · visible par tous' : ' · interne'}</small></span></button>${edit ? `${team(r.domain) ? '' : `<button type="button" class="doc-b" data-docpub="${esc(d.id)}" aria-pressed="${d.isPublic}" title="${d.isPublic ? 'Visible par tous. Toucher pour le garder interne' : 'Interne. Toucher pour le rendre visible par tous'}" aria-label="${d.isPublic ? 'Rendre interne' : 'Rendre visible par tous'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/>${d.isPublic ? '' : '<path d="M4 4l16 16"/>'}</svg></button>`}<button type="button" class="doc-b" data-docdel="${esc(d.id)}" title="Retirer" aria-label="Retirer « ${esc(d.name)} »">×</button>` : ''}</div>`).join('')}
       ${edit ? `<label class="doc-add">${s.sending ? 'Envoi en cours…' : '＋ Ajouter des documents'}<input type="file" id="docFile" accept=".pdf,.docx,.xlsx,.pptx,.doc,.xls,.ppt" multiple${s.sending ? ' disabled' : ''}></label><p class="hint">PDF, Word, Excel ou PowerPoint, 20 Mo maximum.${team(r.domain) ? '' : ' Un document reste interne tant que tu ne le rends pas visible avec l’œil.'}</p>` : ''}</section>`;
   }
   async function loadSheet(id, force) {
-    if (sheets.has(id) && !force) return sheets.get(id);
+    if (sheets.has(id) && !force && !sheets.get(id).failed) return sheets.get(id);
     const r = reports.find(x => x.id === id), got = (await api.sheets([id])).get(id) || { details: null, docs: [] };
     got.details = r && got.details ? model.details(r.domain, got.details) : null; sheets.set(id, got); return got;
   }
-  function needSheet(id) { loadSheet(id).then(() => { if (selectedId === id) renderCard(); }).catch(e => { sheets.set(id, { details: null, docs: [] }); toast(e.message, 'error'); }); }
+  function needSheet(id) { loadSheet(id).then(() => { if (selectedId === id) renderCard(); }).catch(e => { sheets.set(id, { details: null, docs: [], failed: true }); if (selectedId === id) renderCard(); toast(e.message, 'error'); }); }
 
   function renderCard() {
     const r = reports.find(x => x.id === selectedId && canSee(x));
@@ -302,6 +303,7 @@
     map.flyTo(map.unproject(map.project(ll, zoom).add(shift), zoom), zoom, { duration: .6 });
   }
   function select(id, fly = true) {
+    if (!drawing) tools.stop();                                          // une mesure en cours cacherait la fiche
     selectedId = id; setHash(id);
     const r = reports.find(x => x.id === id);
     if (r && !inTab(r)) { showTab(Object.keys(tabs).find(t => tabs[t].domains.includes(r.domain)), true); }
@@ -409,6 +411,7 @@
       return (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Lien copié.')).catch(() => toast(url, 'info'));
     }
     if (act === 'edit') return void guarded(async () => { if (r.domain !== 'voirie' && isTeamUser()) await loadSheet(r.id); if ($('#dlgBig').open) $('#dlgBig').close(); openForm(r); });
+    if (act === 'reload') { sheets.delete(r.id); return needSheet(r.id); }
     if (act === 'pdf') return void makePdf(r, a).then(f => { if (f) { docs.save(f.blob, f.name); toast('Fiche enregistrée dans tes téléchargements.'); } });
     if (act === 'mail') return openMail(r);
     guarded(async () => {
@@ -581,7 +584,7 @@
     const b = $('#gpsBtn'); b.disabled = true; b.textContent = 'Recherche…';     // le GPS peut prendre quelques secondes
     locate(ll => { if (!$('#dlgForm').open) return; pickedLatLng = ll; pickedGeom = null; showPicked(); map.setView(ll, 18); }, () => { b.disabled = false; b.textContent = 'Ma position'; });
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && picking) endPick(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && picking) { e.preventDefault(); setTimeout(endPick, 0); } });   // après la touche : sinon Échap refermerait aussitôt le formulaire
 
   /* ========= Formulaire : signaler / modifier ========= */
   /* Adapte le formulaire à l'onglet : textes, types, importance et critères */
@@ -609,10 +612,12 @@
     catch (e) { toast(e.message, 'error'); } finally { b.disabled = false; }
   });
   function openForm(r) {
+    tools.stop(); drawing = false;
     editingId = r ? r.id : null; pending = null;
     $('#form').reset(); $('#formErr').textContent = '';
     paintForm(r ? r.domain : curDomain(), r);
     $('#formTitle').textContent = r ? (r.domain === 'voirie' ? 'Modifier le signalement' : 'Modifier la fiche') : domains[formDomain].add;
+    critOnly = !!r && !canEdit(r); $('#dlgForm').classList.toggle('crit-only', critOnly); if (critOnly) $('#formTitle').textContent = 'Critères : ' + r.title;
     $('#formLead').textContent = r ? 'Les modifications sont visibles tout de suite.' : { voirie: 'Pas besoin de compte. Ton signalement est visible tout de suite par tout le monde.', muni: 'La fiche est visible tout de suite par tout le monde.', prive: isTeamUser() ? 'La fiche est visible tout de suite par tout le monde. Les critères restent réservés à l’équipe.' : 'La fiche concerne le bien de quelqu’un : elle sera visible après l’accord d’un administrateur.' }[formDomain] || 'Seules les personnes invitées voient les projets.';
     $('#formSubmit').textContent = r ? 'Enregistrer' : 'Envoyer';
     if (r) {
@@ -662,17 +667,21 @@
     finally { if (job === photoJob) { photoBusy = false; $('#formErr').textContent = notes.join(' '); drawPhotos(); } }
   });
 
+  let critOnly = false;                                                  // un invité peut remplir les critères d'une fiche sans pouvoir changer le reste
   let formDetails = null;                                                // critères saisis, ou null si la personne n'y a pas accès
   async function persist(data) {
     const blobs = newPhotos.map(p => p.blob), wasEdit = !!editingId;
     const removed = wasEdit ? (reports.find(x => x.id === editingId)?.photos || []).filter(p => !keptPhotos.some(k => k.id === p.id)).map(p => p.id) : [];
     let r = wasEdit ? await api.updateReport(editingId, data) : await api.createReport(data);
     replace(r); if (!wasEdit) { myIds.add(r.id); if (!team(r.domain)) myVotes.set(r.id, 1); if (tab === 'projets' && sub && sub !== r.domain) sub = ''; }
-    const crit = formDetails, had = sheets.get(r.id); let critErr = '';
-    if (crit && (Object.keys(crit).length || (had && had.details))) { try { await api.saveDetails(r.id, crit); } catch (e) { critErr = ' ' + e.message; } } sheets.delete(r.id);
+    const crit = formDetails, had = sheets.get(r.id);
+    if (crit && (Object.keys(crit).length || (had && had.details))) {
+      try { await api.saveDetails(r.id, crit); } catch (e) { editingId = r.id; $('#dlgDup').close(); render(); throw new Error('La fiche est enregistrée, mais pas les critères. Touche encore « ' + $('#formSubmit').textContent + ' » pour réessayer.'); }   // rien n'est perdu : le formulaire reste ouvert
+    }
+    sheets.delete(r.id);
     if (!wasEdit && !visible().some(x => x.id === r.id)) { filter.cats.clear(); filter.sev = null; filter.q = ''; $('#search').value = ''; renderChips(); }   // un filtre cacherait le nouveau signalement
     closeAll();
-    let msg = (wasEdit ? 'Modifications enregistrées.' : r.hidden ? 'Merci ! La fiche sera visible après l’accord d’un administrateur.' : r.domain === 'voirie' ? 'Merci ! Ton signalement est en ligne.' : 'Fiche enregistrée.') + critErr, failed = 0;
+    let msg = (wasEdit ? 'Modifications enregistrées.' : r.hidden ? 'Merci ! La fiche sera visible après l’accord d’un administrateur.' : r.domain === 'voirie' ? 'Merci ! Ton signalement est en ligne.' : 'Fiche enregistrée.'), failed = 0;
     for (const id of removed) { try { r = await api.removePhoto(r.id, id); replace(r); } catch { failed++; } }   // les photos sont traitées après : un échec ne perd pas le signalement
     for (const blob of blobs) { try { r = await api.addPhoto(r.id, await api.uploadPhoto(blob)); replace(r); } catch (e) { failed++; } }
     if (blobs.length && failed < blobs.length && !isAdmin() && !team(r.domain) && !r.hidden) msg += blobs.length > 1 ? ' Les images seront visibles après validation.' : ' L’image sera visible après validation.';
@@ -695,6 +704,7 @@
     if (v.error) { err.textContent = v.error; return; }
     const boxes = [...document.querySelectorAll('#critBox [data-crit]')], cr = boxes.length ? model.details(formDomain, Object.fromEntries(boxes.map(b => [b.dataset.crit, b.value])), true) : null;
     if (cr && cr.error) { err.textContent = cr.error; return; } formDetails = cr ? cr.data : null;
+    if (critOnly) return void guarded(async () => { const id = editingId; await api.saveDetails(id, formDetails || {}); sheets.delete(id); closeAll(); toast('Critères enregistrés.'); select(id, false); });
     guarded(async () => {
       const [dups] = await Promise.all([editingId || team(formDomain) ? [] : api.nearby(v.data.lat, v.data.lng, config.DUP_RADIUS_M, formDomain), addrJob]);   // on laisse l'adresse finir d'arriver
       const ad = model.text(pickedAddress, 'address'); v.data.address = ad.ok ? ad.value || null : null;

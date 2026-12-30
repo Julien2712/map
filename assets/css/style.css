@@ -706,7 +706,8 @@ dialog>.dlg{margin:14px 0;padding-top:10px;padding-bottom:10px;max-height:calc(1
 .mt-pop .hint{margin:8px 0 0}
 @media (min-width:761px){body.has-card:not(.drawing) .maptools{margin-right:368px!important}}
 @media (max-width:760px){.maptools{margin:0 10px 0 0!important}.mt-pop{width:232px;padding:12px}body.picking .leaflet-bottom.leaflet-right,body.drawing .leaflet-bottom.leaflet-right{margin-bottom:20px}}
-@media (max-width:760px) and (max-height:620px){.mt-bar button{height:36px}}
+/* Petit téléphone ou téléphone couché : outils sur une ligne */
+@media (max-width:760px) and (max-height:640px){.mt-bar{flex-direction:row}.mt-bar button{width:40px;height:38px;border-bottom:0;border-right:1px solid var(--line)}.mt-bar button:last-child{border-right:0}.mt-pop{right:0;bottom:46px}}
 .on-photo .over-cadastre{filter:brightness(1.25) saturate(1.4)}
 
 /* Lignes et zones dessinées */
@@ -836,3 +837,15 @@ body.drawing:not(.measuring) .panel,body.drawing .card{display:none!important}
 .empty .btn{margin-top:12px}
 .spin{display:block;width:26px;height:26px;margin:0 auto 12px;border:3px solid var(--line);border-top-color:var(--btn);border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(1turn)}}
+
+/* Pendant un choix sur la carte, le haut du site est en pause : changer d'onglet perdrait la fiche en cours */
+body.picking .topbar,body.drawing:not(.measuring) .topbar{pointer-events:none;opacity:.55}
+/* Invité qui ne remplit que les critères */
+.crit-only #form>.field,.crit-only #form>.row,.crit-only #fPublic{display:none}
+/* Tablette : libellés courts pour que tout tienne sur la barre */
+.topbar .brand{flex:none}
+.tabs-main{min-width:0}
+@media (min-width:761px) and (max-width:1100px){.tabs-main .tl{display:none}.tabs-main .ts{display:inline}}
+@media (min-width:761px) and (max-width:860px){.topbar .brand{margin-right:4px}.topbar{gap:8px}.tabs-main button{padding:7px 8px}}
+/* Très petit téléphone */
+@media (max-width:360px){.head-row{flex-wrap:wrap}.head-btns .btn.small{padding:5px 9px;font-size:12.5px}}

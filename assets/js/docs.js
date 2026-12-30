@@ -38,9 +38,11 @@ Pith.docs = (() => {
   const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; return e; };
   const hex = v => /^[0-9a-fA-F]{6}$/.test(v || '') ? '#' + v : '';
   let urls = [];
+  /* Si un autre document a été ouvert entre-temps, on abandonne celui-ci (sinon les deux se mélangeraient). */
+  const alive = me => { if (me !== job) throw Object.assign(new Error('périmé'), { name: 'Stale' }); };
   async function unzip(blob, dir) {
-    const z = await script('fflate/fflate.js', 'fflate'); let total = 0, n = 0;
-    const files = z.unzipSync(new Uint8Array(await blob.arrayBuffer()), { filter: f => {
+    const me = job, z = await script('fflate/fflate.js', 'fflate'), data = new Uint8Array(await blob.arrayBuffer()); alive(me); let total = 0, n = 0;
+    const files = z.unzipSync(data, { filter: f => {
       if (++n > 6000) throw new Error('Document trop complexe pour l’aperçu.');
       if (!f.name.startsWith(dir) || !/\.(xml|rels|png|jpe?g|gif|bmp|webp)$/i.test(f.name)) return false;
       total += f.originalSize; if (total > 150e6) throw new Error('Document trop lourd pour l’aperçu.'); return true;                // archive piégée
@@ -191,9 +193,9 @@ Pith.docs = (() => {
   /* ----- PDF : pages dessinées au fur et à mesure du défilement ----- */
   let task = null, watch = null;
   async function pdf(blob, out) {
-    const { lib, options } = await utils.pdfLib(); task = lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), ...options });
-    let doc; try { doc = await task.promise; } catch (e) { throw new Error(e && e.name === 'PasswordException' ? 'Ce PDF est protégé par un mot de passe : télécharge-le pour l’ouvrir.' : 'Ce PDF est abîmé ou illisible.'); }
-    const v0 = (await doc.getPage(1)).getViewport({ scale: 1 }), queue = new Set(); let busy = false;
+    const me = job, { lib, options } = await utils.pdfLib(), data = new Uint8Array(await blob.arrayBuffer()); alive(me); task = lib.getDocument({ data, ...options });
+    let doc; try { doc = await task.promise; } catch (e) { alive(me); throw new Error(e && e.name === 'PasswordException' ? 'Ce PDF est protégé par un mot de passe : télécharge-le pour l’ouvrir.' : 'Ce PDF est abîmé ou illisible.'); }
+    alive(me); const p1 = await doc.getPage(1); alive(me); const v0 = p1.getViewport({ scale: 1 }), queue = new Set(); let busy = false;
     async function next() {
       if (busy) return; const f = queue.values().next().value; if (!f) return; queue.delete(f); busy = true;
       try { const pg = await doc.getPage(f.n), v1 = pg.getViewport({ scale: 1 }); f.style.aspectRatio = v1.width + ' / ' + v1.height; const w = f.clientWidth || 700, v = pg.getViewport({ scale: Math.min(w * Math.min(2, devicePixelRatio || 1), 4000) / v1.width }), c = el('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);

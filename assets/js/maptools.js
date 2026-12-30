@@ -140,7 +140,7 @@ Pith.mapTools = map => {
   function cancel() { const j = job; if (!j) return; stop(); if (j.cancel) j.cancel(); }
   $('#drawUndo').addEventListener('click', () => { if (job) { job.pts.pop(); paint(); } });
   $('#drawOk').addEventListener('click', finish); $('#drawNo').addEventListener('click', cancel);
-  document.addEventListener('keydown', e => { if (!job || document.querySelector('dialog[open]')) return; if (e.key === 'Escape') cancel(); else if (e.key === 'Enter' && !job.measure && !e.target.closest('button')) finish(); });
+  document.addEventListener('keydown', e => { if (!job || document.querySelector('dialog[open]')) return; if (e.key === 'Escape') { e.preventDefault(); setTimeout(cancel, 0); } else if (e.key === 'Enter' && !job.measure && !e.target.closest('button')) finish(); });
 
   /* ----- Parcelle touchée ----- */
   const plot = L.layerGroup().addTo(map); let ask = 0;

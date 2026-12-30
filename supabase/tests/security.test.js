@@ -395,6 +395,13 @@ ligne2',48.17,2.25)`);
   r = await as('authenticated', J(PUB), 'select report_id from public.report_details'); ok('un curieux connecté pareil', r.count === 1, r);
   r = await as('authenticated', J(GR), 'select report_id from public.report_details'); ok('un invité lit tout', r.count === 2, r);
 
+  console.log('\n[Requêtes telles que le site les envoie]');
+  r = await as('authenticated', J(GE), `insert into public.report_details (report_id,data) values ('${M1}','{"erp":"S"}') on conflict (report_id) do update set report_id=excluded.report_id, data=excluded.data`); ok('critères : enregistrer une 2e fois', !r.err, r);
+  r = await as('authenticated', J(ADM), "insert into public.project_access (email,can_edit) values ('lecteur@x.fr',true) on conflict (email) do update set email=excluded.email, can_edit=excluded.can_edit"); console.log('   (upsert direct des accès : ' + (r.err || 'accepté') + ')');
+  r = await as('authenticated', J(ADM), "update public.project_access set can_edit=false where email='lecteur@x.fr' returning email"); ok('accès : changer les droits', !r.err && r.count === 1, r);
+  r = await as('authenticated', J(ADM), "insert into public.project_access (email,can_edit) values ('nouveau@x.fr',false)"); ok('accès : inviter', !r.err, r); await as('authenticated', J(ADM), "delete from public.project_access where email='nouveau@x.fr'");
+  r = await as('authenticated', J(GE), `update public.reports set title='Autre' where id='${M1}'`); ok('un éditeur invité remplit les critères d\'un bâtiment mais ne change pas la fiche d\'un autre', r.count === 0, r);
+
   console.log('\n[Bâtiments privés]');
   r = await as('authenticated', anonJ(PA), insD('prive', 'logement')); ok('un visiteur signale un bâtiment privé', !r.err, r); const V1 = r.rows[0].id;
   ok('il reste caché du public jusqu\'à l\'accord d\'un admin', !await sees('anon', {}, V1) && !await sees('authenticated', J(PUB), V1) && await sees('authenticated', anonJ(PA), V1) && await sees('authenticated', J(ADM), V1));

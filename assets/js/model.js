@@ -64,7 +64,7 @@ Pith.model = (() => {
       else if (f.type === 'select' && !f.options.includes(v)) err = 'choix inconnu.';
       else if (f.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) err = 'date invalide.';
       else if (f.type === 'm2' || f.type === 'eur') {
-        const n = Number(v.replace(/[\s\u00a0\u202f€]|m²|m2/gi, '').replace(',', '.'));
+        const n = Number((/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(v) ? v.replace(/\./g, '') : v).replace(/[\s\u00a0\u202f€]|m²|m2/gi, '').replace(',', '.'));
         if (!isFinite(n) || n < 0 || n > 1e10) err = 'écris un nombre.'; else { out[f.k] = Math.round(n * 100) / 100; continue; }
       }
       if (err) { if (strict) return { error: `${f.label} : ${err}` }; continue; }
