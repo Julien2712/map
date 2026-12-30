@@ -510,6 +510,20 @@
   $('#dupNew').addEventListener('click', () => guarded(async () => { if (pending) await persist(pending); }, 'Envoi impossible.'));
   $('#dupCancel').addEventListener('click', () => $('#dlgDup').close());
 
+  /* ========= Œil : afficher / masquer le mot de passe ========= */
+  document.querySelectorAll('input[type=password]').forEach(inp => {
+    const box = document.createElement('div'), b = document.createElement('button');
+    box.className = 'pw'; b.type = 'button'; b.className = 'pw-eye'; b.setAttribute('aria-controls', inp.id);
+    b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/><path class="bar-off" d="M4 4l16 16"/></svg>';
+    const show = on => { inp.type = on ? 'text' : 'password'; b.classList.toggle('on', on); b.title = on ? 'Masquer le mot de passe' : 'Afficher le mot de passe'; b.setAttribute('aria-label', b.title); };
+    inp.setAttribute('autocapitalize', 'off'); inp.setAttribute('autocorrect', 'off'); inp.spellcheck = false;
+    inp.replaceWith(box); box.append(inp, b); show(false);
+    b.addEventListener('mousedown', ev => ev.preventDefault());            // le champ garde le curseur (et le clavier du téléphone reste ouvert)
+    b.addEventListener('click', () => show(inp.type === 'password'));
+    inp.form.addEventListener('submit', () => show(false));                // toujours remasqué à l'envoi…
+    inp.closest('dialog').addEventListener('close', () => show(false));    // …et à la fermeture de la fenêtre
+  });
+
   /* ========= Compte (facultatif) ========= */
   const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
   function paintAccount() {
