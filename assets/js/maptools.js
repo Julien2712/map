@@ -11,8 +11,8 @@ Pith.geo = (() => {
     return Math.abs(s * R * R / 2);
   }
   const n = (v, d) => v.toLocaleString('fr-FR', { maximumFractionDigits: d });
-  const fmtLen = m => m >= 1000 ? n(m / 1000, 2) + ' km' : n(m, m < 100 ? 1 : 0) + ' m';
-  const fmtArea = m => m >= 10000 ? `${n(m / 10000, 2)} ha (${n(m, 0)} m²)` : n(m, m < 100 ? 1 : 0) + ' m²';
+  const fmtLen = m => m >= 1000 ? n(m / 1000, 2) + '\u00a0km' : n(m, m < 100 ? 1 : 0) + '\u00a0m';
+  const fmtArea = m => m >= 10000 ? `${n(m / 10000, 2)}\u00a0ha (${n(m, 0)}\u00a0m²)` : n(m, m < 100 ? 1 : 0) + '\u00a0m²';
   /* Point qui représente le tracé : milieu de la ligne, ou centre de la zone */
   function center(g) {
     const p = g.pts;

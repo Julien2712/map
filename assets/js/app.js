@@ -279,7 +279,15 @@
     if (!keep) { selectedId = null; setHash(null); }
     paintTabs(); renderChips(); $('#list').scrollTop = 0; if (!keep) render();
   }
-  $('#tabs').addEventListener('click', ev => { const b = ev.target.closest('[data-tab]'); if (b && b.dataset.tab !== tab) { tools.stop(); showTab(b.dataset.tab); } });
+  /* Changement d'onglet : si aucune fiche n'est visible sur la partie libre de la carte, on recadre dessus. */
+  function frameTab() {
+    const list = visible().filter(canSee); if (!list.length) return;
+    const a = clearArea(), pts = list.flatMap(r => r.geom ? r.geom.pts : [[r.lat, r.lng]]), box = a.box;
+    if (a.right - a.left < 80 || a.bottom - a.top < 80) return;
+    if (pts.some(q => { const p = map.latLngToContainerPoint(q), x = p.x + box.left, y = p.y + box.top; return x > a.left + 10 && x < a.right - 60 && y > a.top + 40 && y < a.bottom - 6; })) return;
+    map.flyToBounds(L.latLngBounds(pts), { paddingTopLeft: [a.left - box.left + 40, a.top - box.top + 50], paddingBottomRight: [box.right - a.right + 70, box.bottom - a.bottom + 30], maxZoom: 16, duration: .6 });
+  }
+  $('#tabs').addEventListener('click', ev => { const b = ev.target.closest('[data-tab]'); if (b && b.dataset.tab !== tab) { tools.stop(); showTab(b.dataset.tab); frameTab(); } });
   $('#subTabs').addEventListener('click', ev => { const b = ev.target.closest('[data-sub]'); if (!b) return; sub = domains[b.dataset.sub] ? b.dataset.sub : ''; filter.cats.clear(); if (selectedId) { selectedId = null; setHash(null); } paintTabs(); renderChips(); render(); });
 
   const render = () => { renderMarkers(); renderStrip(); renderList(); renderCard(); };
@@ -310,7 +318,7 @@
     tools.parcelOff(); render();
     if (!r) return;
     if (!sheets.has(id)) needSheet(id);
-    if (r.geom && fly) { const b = L.latLngBounds(r.geom.pts), z = Math.min(18, map.getBoundsZoom(b.pad(1.2))); return flyToVisible([r.lat, r.lng], Math.max(14, z)); }
+    if (r.geom && fly) { const b = L.latLngBounds(r.geom.pts), z = Math.min(18, map.getBoundsZoom(b.pad(1.2))); return flyToVisible(geo.center(r.geom), Math.max(14, z)); }
     if (fly) return flyToVisible([r.lat, r.lng], Math.max(map.getZoom(), 17));
     const a = clearArea(), p = map.latLngToContainerPoint([r.lat, r.lng]), x = p.x + a.box.left, y = p.y + a.box.top;   // point touché mais caché par sa fiche : on le dégage, sans changer le zoom
     if (x < a.left + 20 || x > a.right - 20 || y < a.top + 50 || y > a.bottom - 6) flyToVisible([r.lat, r.lng], map.getZoom());
@@ -936,7 +944,7 @@
     return `<div class="admin-item ${catClass(r)}"><div class="ai-top"><div class="ai-main">
         <div class="tag-row"><span class="tag"><i></i>${r.domain === 'voirie' ? '' : esc(dom.long) + ' · '}${esc(c.label)}</span>${sevTag({ ...r, hidden: false })}${state}</div>
         <b class="ai-title">${esc(r.title)}</b>
-        <span class="meta2">📍 ${esc(r.place)}${r.address && r.address.toLowerCase() !== r.place.toLowerCase() ? ' — ' + esc(r.address) : ''} · ${esc(ago(r.createdAt))} · ${Number(r.up)} 👍 ${Number(r.down)} 👎${r.status === 'resolved' && r.domain === 'voirie' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}</span>
+        <span class="meta2">📍 ${esc(r.place)}${r.address && r.address.toLowerCase() !== r.place.toLowerCase() ? ' — ' + esc(r.address) : ''} · ${esc(ago(r.createdAt))} · ${Number(r.up)}&nbsp;👍 ${Number(r.down)}&nbsp;👎${r.status === 'resolved' && r.domain === 'voirie' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}</span>
         ${r.description ? `<p class="ai-desc">${esc(r.description)}</p>` : '<p class="ai-desc none">Pas de description.</p>'}
       </div>${thumbs ? `<div class="ai-thumbs${r.photos.length > 1 ? ' multi' : ''}">${thumbs}${r.photos.length > 1 ? `<b class="acount" aria-hidden="true">${r.photos.length} photos</b>` : ''}</div>` : ''}</div>
       <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">${r.domain === 'prive' && !r.flags ? 'Accepter' : 'Réafficher'}</button>`
@@ -954,8 +962,8 @@
     const bars = (rows, max, cls) => rows.map(([l, n, c]) => `<div class="bar-row"><span>${esc(l)}</span><progress class="bar ${esc(c || cls || '')}" max="${Math.max(1, max)}" value="${n}"></progress><b>${n}</b></div>`).join('');
     const byCat = Object.entries(domains[curDomain()].cats).map(([k, c]) => [c.label, open.filter(r => r.category === k).length, 'cat-' + tone(curDomain(), k)]);
     const bySev = Object.keys(severities).map(k => [sevOf(curDomain(), k).label, open.filter(r => r.severity === Number(k)).length, 'sevbar-' + Number(k)]);
-    const streets = new Map(); open.forEach(r => { const k = r.place.toLowerCase(); streets.set(k, (streets.get(k) || 0) + 1); });
-    const top = [...streets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l, n]) => [l, n, 'cat-autre']);
+    const streets = new Map(); open.forEach(r => { const k = r.place.toLowerCase(), s = streets.get(k) || [r.place, 0]; s[1]++; streets.set(k, s); });
+    const top = [...streets.values()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l, n]) => [l, n, 'cat-autre']);
     const best = open.slice().sort((a, b) => (b.up - b.down) - (a.up - a.down)).slice(0, 3);
     $('#admStatTitle').textContent = 'Statistiques : ' + tabs[tab].label; $('#admAllTitle').textContent = 'Toutes les fiches : ' + tabs[tab].label;
     $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, prog ? `ouverts, dont ${prog} ${voirie ? 'pris en charge' : 'en cours'}` : 'ouverts')}${kpi(done.length, voirie ? 'réparés (dernières 24 h)' : tab === 'projets' ? 'terminés' : 'réglés')}${kpi(all.filter(r => r.hidden).length, 'masqués')}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', voirie ? 'délai moyen avant réparé' : 'durée moyenne')}</div>

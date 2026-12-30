@@ -682,7 +682,6 @@ dialog>.dlg{margin:14px 0;padding-top:10px;padding-bottom:10px;max-height:calc(1
   .tabs-main button{flex:1 0 auto;border-radius:11px;padding:8px 12px;font-size:13px}
 }
 .btn:disabled{opacity:.45;cursor:default}
-.sub-tabs{margin:0}
 @media (max-width:760px){.panel-head>.sub-tabs{margin:12px 14px 0}}
 
 /* ===== Outils de la carte ===== */
@@ -849,3 +848,22 @@ body.picking .topbar,body.drawing:not(.measuring) .topbar{pointer-events:none;op
 @media (min-width:761px) and (max-width:860px){.topbar .brand{margin-right:4px}.topbar{gap:8px}.tabs-main button{padding:7px 8px}}
 /* Très petit téléphone */
 @media (max-width:360px){.head-row{flex-wrap:wrap}.head-btns .btn.small{padding:5px 9px;font-size:12.5px}}
+
+/* ===== v41 : finitions ===== */
+:root{--sev1t:#55713f;--sev2t:#84590d;--sev3t:#a3451f}
+.sev-tag.sev-1{color:var(--sev1t)}.sev-tag.sev-2{color:var(--sev2t)}.sev-tag.sev-3{color:var(--sev3t)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--sev1t:#a5c594;--sev2t:#e0b04f;--sev3t:#f0936a}}
+:root[data-theme="dark"]{--sev1t:#a5c594;--sev2t:#e0b04f;--sev3t:#f0936a}
+.meta .addr{opacity:1}
+.evt.resolved{opacity:1}
+.evt.resolved h3,.evt.resolved .date-badge{color:var(--ink-soft)}
+.evt.resolved .date-badge{border-bottom-color:var(--line)}
+.linkbtn{color:var(--sev3t)}
+/* Un long titre ne passe plus sous les boutons de la fiche, ni hors du cadre de l'administration */
+.card h2{padding-right:42px;overflow-wrap:anywhere}
+.admin-list{grid-template-columns:minmax(0,1fr)}
+#dlgAdmin .admin-item b{white-space:normal;overflow-wrap:anywhere}
+.panel-head>.sub-tabs{margin-top:12px}
+/* Grande fiche : la photo reste en vue pendant qu'on lit les critères ; sur téléphone, pas de vide autour d'elle */
+@media (min-width:901px){.dlg-big .has-ph .card-inner>.gallery{position:sticky;top:20px;align-self:start}}
+@media (max-width:900px){.dlg-big .gallery .photo-wrap:first-child .photo,.dlg-big .gallery.n1 .photo{height:auto;max-height:52vh}}
