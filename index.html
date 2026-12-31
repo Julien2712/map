@@ -35,7 +35,7 @@
 <link rel="preconnect" href="https://tile.openstreetmap.org">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=45">
+<link rel="stylesheet" href="assets/css/style.css?v=46">
 </head>
 <body>
 
@@ -384,27 +384,53 @@
 
 <!-- Administration -->
 <dialog id="dlgAdmin" aria-labelledby="adminTitle">
-  <div class="dlg">
-    <h2 id="adminTitle">Administration</h2>
-    <p class="lead">Tu vois tout et tu peux tout gérer.</p>
-    <h3 class="sect" id="admStatTitle">Statistiques</h3>
-    <div id="adminStats" class="stats"></div>
-    <div class="actions left"><button class="btn small" type="button" id="btnCsv">Exporter en CSV</button><button class="btn small" type="button" id="btnPrint">Imprimer la liste</button><button class="btn small" type="button" id="btnAddr">Récupérer les adresses manquantes</button></div>
-    <h3 class="sect">Photos à valider <span class="hint" id="admPhotoCount"></span></h3>
-    <div class="admin-list" id="adminPhotos"></div>
-    <h3 class="sect">À examiner <span class="hint" id="admFlagCount"></span></h3>
-    <div class="admin-list" id="adminFlagged"></div>
-    <h3 class="sect" id="admAllTitle">Toutes les fiches</h3>
-    <label class="sortrow admsort" for="admSort"><span>Trier par</span><select id="admSort" aria-label="Trier les signalements"></select></label>
-    <div class="admin-list" id="adminAll"></div>
-    <h3 class="sect">Accès à l'onglet Projets</h3>
-    <p class="hint">Les projets sont invisibles pour tout le monde, sauf pour les administrateurs et les personnes invitées ici. Une personne invitée doit créer un compte avec cette adresse e-mail. Avec « Lecture et modification », elle peut aussi remplir les critères et les documents des bâtiments.</p>
-    <form id="accessForm" class="access" autocomplete="off" novalidate><input id="acMail" type="email" maxlength="254" placeholder="adresse@exemple.fr" aria-label="E-mail de la personne à inviter"><select id="acRight" aria-label="Droits"><option value="0">Lecture</option><option value="1">Lecture et modification</option></select><button class="btn small primary" type="submit">Inviter</button></form>
-    <p class="err" id="acErr" role="alert"></p>
-    <div class="admin-list" id="adminAccess"></div>
-    <h3 class="sect">Utilisateurs avec compte</h3>
-    <div class="admin-list" id="adminUsers"></div>
-    <div class="actions"><button class="btn primary" type="button" data-close>Fermer</button></div>
+  <div class="adm">
+    <div class="adm-head">
+      <h2 id="adminTitle">Administration</h2>
+      <button class="btn small icon adm-x" type="button" data-close aria-label="Fermer l'administration">✕</button>
+      <div class="adm-tabs" id="admTabs" role="tablist" aria-label="Sections de l'administration">
+        <button type="button" role="tab" id="admT-todo" data-sec="todo" aria-controls="admS-todo">À traiter<i id="admTodoCount" hidden></i></button>
+        <button type="button" role="tab" id="admT-fiches" data-sec="fiches" aria-controls="admS-fiches">Fiches</button>
+        <button type="button" role="tab" id="admT-bilan" data-sec="bilan" aria-controls="admS-bilan">Bilan</button>
+        <button type="button" role="tab" id="admT-acces" data-sec="acces" aria-controls="admS-acces">Accès</button>
+      </div>
+    </div>
+    <div class="adm-body" id="admBody">
+      <div class="adm-dom" id="admDom" role="group" aria-label="Onglet du site" hidden></div>
+
+      <section id="admS-todo" role="tabpanel" aria-labelledby="admT-todo">
+        <p class="adm-ok" id="admOk" hidden><b>Tout est à jour.</b>Rien ne t'attend pour le moment.</p>
+        <div id="admBoxPhotos"><h3 class="sect">Photos à valider <span class="hint" id="admPhotoCount"></span></h3><div class="admin-list" id="adminPhotos"></div></div>
+        <div id="admBoxWait"><h3 class="sect">Bâtiments privés à accepter <span class="hint" id="admWaitCount"></span></h3><div class="admin-list" id="adminWait"></div></div>
+        <div id="admBoxFlagged"><h3 class="sect">À vérifier <span class="hint" id="admFlagCount"></span></h3><div class="admin-list" id="adminFlagged"></div></div>
+      </section>
+
+      <section id="admS-fiches" role="tabpanel" aria-labelledby="admT-fiches" hidden>
+        <div class="search-wrap"><svg class="ico s-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.200 13.200L17 17"/></svg><input id="admSearch" name="recherche-admin" class="search" type="search" maxlength="80" autocomplete="off" placeholder="Rechercher un titre, une rue…" aria-label="Rechercher dans les fiches"></div>
+        <div class="adm-tools">
+          <label class="sortrow" for="admState"><span>Voir</span><select id="admState"></select></label>
+          <label class="sortrow" for="admSort"><span>Trier</span><select id="admSort"></select></label>
+        </div>
+        <div class="adm-rows" id="adminAll"></div>
+      </section>
+
+      <section id="admS-bilan" role="tabpanel" aria-labelledby="admT-bilan" hidden>
+        <div id="adminStats" class="stats"></div>
+        <h3 class="sect">Exporter</h3>
+        <div class="actions left"><button class="btn small" type="button" id="btnCsv">Exporter en CSV</button><button class="btn small" type="button" id="btnPrint">Imprimer la liste</button><button class="btn small" type="button" id="btnAddr">Récupérer les adresses manquantes</button></div>
+      </section>
+
+      <section id="admS-acces" role="tabpanel" aria-labelledby="admT-acces" hidden>
+        <h3 class="sect">Invités dans l'onglet Projets</h3>
+        <p class="hint">Seuls les administrateurs et les personnes invitées voient les projets. La personne crée un compte avec l'adresse que tu saisis ici. Avec « Lecture et modification », elle remplit aussi les critères et les documents des bâtiments.</p>
+        <form id="accessForm" class="access" autocomplete="off" novalidate><input id="acMail" type="email" maxlength="254" placeholder="adresse@exemple.fr" aria-label="E-mail de la personne à inviter"><select id="acRight" aria-label="Droits"><option value="0">Lecture</option><option value="1">Lecture et modification</option></select><button class="btn small primary" type="submit">Inviter</button></form>
+        <p class="err" id="acErr" role="alert"></p>
+        <div class="admin-list" id="adminAccess"></div>
+        <h3 class="sect">Comptes <span class="hint" id="admUserCount"></span></h3>
+        <input id="admUserSearch" class="search adm-usearch" type="search" maxlength="80" autocomplete="off" placeholder="Rechercher un compte…" aria-label="Rechercher un compte" hidden>
+        <div class="admin-list" id="adminUsers"></div>
+      </section>
+    </div>
   </div>
 </dialog>
 

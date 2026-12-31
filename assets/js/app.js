@@ -10,7 +10,9 @@
   const MAX_PHOTOS = 4;
   let newPhotos = [], keptPhotos = [], photoBusy = false;          // photos à envoyer / déjà en ligne (modification)
   const filter = { cats: new Set(), sev: null, mine: false, q: '', sort: 'prio' };
-  let admSort = 'recent', admMax = 100;                                   // « Toutes les fiches » : 100 à la fois
+  /* Administration : section ouverte, filtres de « Fiches », nombre de lignes affichées par liste, fiche dépliée, position au retour */
+  const ADM_STEP = { photos: 12, wait: 10, flag: 10, all: 30, users: 20 };
+  let admSec = 'todo', admSort = 'recent', admQ = '', admState = '', admUserQ = '', admMax = { ...ADM_STEP }, admOpen = '', admBack = null, admUsers = [];
   const isAdmin = () => user.role === 'admin';
   let tab = 'voirie', sub = '';                                          // onglet affiché ; dans « Projets » : municipaux, privés, ou les deux ('')
   let pickedGeom = null, drawing = false, shaping = null, formDomain = 'voirie';
@@ -85,15 +87,18 @@
   }
   const sortOptions = sel => Object.entries(sortLabels()).map(([k, l]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
 
+  /* Recherche sans tenir compte des accents ni des majuscules */
+  const plain = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const matches = (r, q) => plain([r.title, r.place, r.address, catOf(r).label, r.description, r.geom && r.geom.type === 'parcels' ? geo.info(r.geom).refs : ''].join(' ')).includes(q);
   const canSee = r => team(r.domain) || !r.hidden || isAdmin() || myIds.has(r.id);           // masqué : seulement son auteur et les admins
   function visible(ignoreSeverity = false) {
-    const q = filter.q.toLowerCase();
+    const q = plain(filter.q);
     return reports
       .filter(inTab)
       .filter(r => team(r.domain) || (r.domain !== 'voirie' && !r.hidden) || (filter.mine && myIds.has(r.id)) || (!r.hidden && r.status !== 'resolved'))   // « Mes signalements » montre aussi les miens réparés ou masqués
       .filter(r => !filter.cats.size || filter.cats.has(r.category))
       .filter(r => !filter.mine || myIds.has(r.id))
-      .filter(r => !q || (r.title + ' ' + r.place + ' ' + (r.address || '') + ' ' + catOf(r).label + ' ' + r.description + (r.geom && r.geom.type === 'parcels' ? ' ' + geo.info(r.geom).refs : '')).toLowerCase().includes(q))
+      .filter(r => !q || matches(r, q))
       .filter(r => ignoreSeverity || !filter.sev || r.severity === filter.sev)
       .sort(SORTS[filter.sort] || byPriority);
   }
@@ -431,7 +436,10 @@
   });
   $('#list').addEventListener('click', ev => {
     if (ev.target.closest('[data-retry]')) return location.reload();
-    if (ev.target.closest('[data-openadm]')) return isAdmin() ? openAdmin() : undefined;
+    if (ev.target.closest('[data-openadm]')) {
+      if (!isAdmin()) return; const l = reports.filter(r => inTab(r) && !shownRule(r));      // on ouvre directement la section où elles sont rangées
+      return l.some(waiting) ? openAdmin('todo') : openAdmin('fiches', l.some(r => r.hidden) ? 'hidden' : 'resolved');
+    }
     if (ev.target.closest('[data-allrep]')) { clearFilters(); renderChips(); return render(); }
     const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) select(b.dataset.id); });
 
@@ -482,7 +490,7 @@
         replace(await api.updateReport(r.id, { status: STATUS_OF[act] }));
         toast(r.domain !== 'voirie' ? 'Suivi mis à jour.' : { progress: 'Marqué « pris en charge » : tout le monde le voit.', resolve: 'Marqué réparé. Il sera supprimé dans 24 h, tu peux le rouvrir d’ici là.', reopen: 'Signalement remis ouvert.' }[act]);
       } else if (act === 'hide') {
-        replace(await api.updateReport(r.id, { hidden: true })); selectedId = null; setHash(null); toast('Fiche masquée. Tu la retrouves dans Administration, « À examiner ».');
+        replace(await api.updateReport(r.id, { hidden: true })); selectedId = null; setHash(null); toast('Fiche masquée. Tu la retrouves dans Administration.');
       } else if (act === 'unhide') {
         replace(await api.updateReport(r.id, { hidden: false })); toast('Fiche visible par tous.');
       }
@@ -1026,26 +1034,49 @@
     } finally { btn.disabled = false; btn.textContent = 'Récupérer les adresses manquantes'; }
     render(); await renderAdmin(); toast(`${ok} adresse${ok > 1 ? 's' : ''} ajoutée${ok > 1 ? 's' : ''} sur ${todo.length}.`);
   }));
-  $('#adminAll').addEventListener('click', ev => { if (ev.target.closest('[data-more]')) { admMax += 100; renderAdmin(); } });
-  $('#admSort').addEventListener('change', ev => { admSort = SORTS[ev.target.value] ? ev.target.value : 'recent'; renderAdmin(); });
-  const repRow = r => {
-    const c = catOf(r), dom = domains[r.domain];
-    const thumbs = r.photos.map(ph => ph.url ? `<span class="athumb${ph.approved ? '' : ' pend'}" title="${ph.approved ? 'Photo validée' : 'Photo en attente de validation'}"><img class="photo" src="${esc(ph.url)}" alt="Photo de « ${esc(r.title)} »" referrerpolicy="no-referrer" loading="lazy">${ph.approved ? '' : '<i>en attente</i>'}</span>` : '').join('');
-    const state = [r.status === 'progress' ? `<span class="state-tag prog">${progWord(r)}</span>` : '', r.hidden ? `<span class="state-tag${waiting(r) ? ' warn' : ''}">${waiting(r) ? 'En attente de ton accord' : 'Masqué'}</span>` : '', r.status === 'resolved' && r.resolvedBy === 'votes' ? '<span class="state-tag warn">Réparé d’après les votes : à vérifier</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''} d’abus</span>` : ''].join('');
-    return `<div class="admin-item ${catClass(r)}"><div class="ai-top"><div class="ai-main">
-        <div class="tag-row"><span class="tag"><i></i>${r.domain === 'voirie' ? '' : esc(dom.long) + ' · '}${esc(c.label)}</span>${sevTag({ ...r, hidden: false })}${state}</div>
-        <b class="ai-title">${esc(r.title)}</b>
-        <span class="meta2">📍 ${esc(r.place)}${r.address && r.address.toLowerCase() !== r.place.toLowerCase() ? ' — ' + esc(r.address) : ''} · ${esc(ago(r.createdAt))}${team(r.domain) ? '' : ` · ${Number(r.up)}&nbsp;👍 ${Number(r.down)}&nbsp;👎`}${r.status === 'resolved' && r.domain === 'voirie' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}</span>
-        ${r.description ? `<p class="ai-desc">${esc(r.description)}</p>` : '<p class="ai-desc none">Pas de description.</p>'}
-      </div>${thumbs ? `<div class="ai-thumbs${r.photos.length > 1 ? ' multi' : ''}">${thumbs}${r.photos.length > 1 ? `<b class="acount" aria-hidden="true">${r.photos.length} photos</b>` : ''}</div>` : ''}</div>
-      <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">${r.domain === 'prive' && !r.flags ? 'Accepter' : 'Réafficher'}</button>`
-      : `${r.status === 'resolved' ? '' : statusBtn(r, 'data-adm', ` data-id="${esc(r.id)}"`)}<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : esc(dom.done)}</button>${team(r.domain) ? '' : `<button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}${r.flags ? `<button class="btn small" type="button" data-adm="clear" data-id="${esc(r.id)}">Rien d’abusif</button>` : ''}`}
-      <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div></div>`;
+  /* Une longue liste s'affiche par morceaux : le bouton ajoute la suite */
+  const moreBtn = (k, n) => n > admMax[k] ? `<button class="btn adm-more" type="button" data-more="${k}">Afficher la suite (${n - admMax[k]})</button>` : '';
+  const inAdm = r => tabs[tab].domains.includes(r.domain);
+  const STATES = {
+    '': ['Toutes', () => true], open: ['Ouvertes', r => !r.hidden && r.status === 'open'], progress: ['En cours', r => !r.hidden && r.status === 'progress'],
+    resolved: ['Réparées', r => !r.hidden && r.status === 'resolved'], hidden: ['Masquées', r => r.hidden]
   };
-
+  const rowParts = r => {
+    const dom = domains[r.domain], alt = `Photo de « ${esc(r.title)} »`;
+    return {
+      thumbs: r.photos.map(ph => ph.url ? `<span class="athumb${ph.approved ? '' : ' pend'}" title="${ph.approved ? 'Photo validée' : 'Photo en attente de validation'}"><img class="photo" src="${esc(ph.url)}" alt="${alt}" referrerpolicy="no-referrer" loading="lazy">${ph.approved ? '' : '<i>en attente</i>'}</span>` : '').join(''),
+      state: [r.status === 'progress' ? `<span class="state-tag prog">${progWord(r)}</span>` : '', r.hidden ? `<span class="state-tag${waiting(r) ? ' warn' : ''}">${waiting(r) ? 'En attente de ton accord' : 'Masqué'}</span>` : '', r.status === 'resolved' && r.resolvedBy === 'votes' ? '<span class="state-tag warn">Réparé d’après les votes : à vérifier</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''} d’abus</span>` : ''].join(''),
+      where: `${esc(r.place)}${r.address && r.address.toLowerCase() !== r.place.toLowerCase() ? ' — ' + esc(r.address) : ''}`,
+      extra: `${team(r.domain) ? '' : ` · ${Number(r.up)}&nbsp;👍 ${Number(r.down)}&nbsp;👎`}${r.status === 'resolved' && r.domain === 'voirie' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}`,
+      desc: r.description ? `<p class="ai-desc">${esc(r.description)}</p>` : '<p class="ai-desc none">Pas de description.</p>',
+      btns: `<div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">${r.domain === 'prive' && !r.flags ? 'Accepter' : 'Réafficher'}</button>`
+      : `${r.status === 'resolved' ? '' : statusBtn(r, 'data-adm', ` data-id="${esc(r.id)}"`)}<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : esc(dom.done)}</button>${team(r.domain) ? '' : `<button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}${r.flags ? `<button class="btn small" type="button" data-adm="clear" data-id="${esc(r.id)}">Rien d’abusif</button>` : ''}`}
+      <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div>`
+    };
+  };
+  /* Carte complète : pour « À traiter », où il faut tout voir pour décider */
+  const repRow = r => {
+    const c = catOf(r), dom = domains[r.domain], x = rowParts(r);
+    return `<div class="admin-item ${catClass(r)}"><div class="ai-top"><div class="ai-main">
+        <div class="tag-row"><span class="tag"><i></i>${r.domain === 'voirie' ? '' : esc(dom.long) + ' · '}${esc(c.label)}</span>${sevTag({ ...r, hidden: false })}${x.state}</div>
+        <b class="ai-title">${esc(r.title)}</b>
+        <span class="meta2">📍 ${x.where} · ${esc(ago(r.createdAt))}${x.extra}</span>
+        ${x.desc}
+      </div>${x.thumbs ? `<div class="ai-thumbs${r.photos.length > 1 ? ' multi' : ''}">${x.thumbs}${r.photos.length > 1 ? `<b class="acount" aria-hidden="true">${r.photos.length} photos</b>` : ''}</div>` : ''}</div>
+      ${x.btns}</div>`;
+  };
+  /* Ligne repliée : pour « Fiches ». Un appui la déplie avec le détail et les boutons. */
+  const slimRow = r => {
+    const x = rowParts(r), first = r.photos.find(p => p.url);
+    return `<details class="adm-row ${catClass(r)}" data-id="${esc(r.id)}"${r.id === admOpen ? ' open' : ''}><summary>
+        ${first ? `<img class="mini" src="${esc(first.url)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : '<span class="mini none"><i></i></span>'}
+        <span class="ar-main"><b>${esc(r.title)}</b><span class="meta2"><span class="ar-cat">${esc(catOf(r).label)} · </span>${esc(r.place)} · ${esc(ago(r.createdAt))}</span><span class="ar-state${x.state ? '' : ' solo'}">${sevTag({ ...r, hidden: false }).replace('class="', 'class="on-tel ')}${x.state}</span></span>
+        ${sevTag({ ...r, hidden: false }).replace('class="', 'class="on-pc ')}<svg class="ico chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></summary>
+      <div class="ar-body"><span class="meta2"><span class="on-tel">${esc(catOf(r).label)}<br></span>📍 ${x.where}${x.extra}</span>${x.desc}${x.thumbs ? `<div class="ar-photos">${x.thumbs}</div>` : ''}${x.btns}</div></details>`;
+  };
   /* Statistiques : calculées dans le navigateur de l'admin à partir des signalements qu'il peut voir. */
   function renderStats() {
-    const all = reports.filter(inTab), voirie = tab === 'voirie', open = all.filter(r => r.status !== 'resolved' && !r.hidden), prog = open.filter(r => r.status === 'progress').length, done = all.filter(r => r.status === 'resolved');
+    const all = reports.filter(inAdm), voirie = tab === 'voirie', open = all.filter(r => r.status !== 'resolved' && !r.hidden), prog = open.filter(r => r.status === 'progress').length, done = all.filter(r => r.status === 'resolved');
     const since = d => all.filter(r => Date.now() - new Date(r.createdAt).getTime() < d * 864e5).length;
     const lags = done.map(r => (new Date(r.resolvedAt || r.updatedAt) - new Date(r.createdAt)) / 864e5).filter(x => x >= 0 && isFinite(x));
     const avg = lags.length ? (lags.reduce((a, b) => a + b, 0) / lags.length) : null;
@@ -1056,7 +1087,6 @@
     const streets = new Map(); open.forEach(r => { const k = r.place.toLowerCase(), s = streets.get(k) || [r.place, 0]; s[1]++; streets.set(k, s); });
     const top = [...streets.values()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l, n]) => [l, n, 'cat-autre']);
     const best = open.slice().sort((a, b) => (b.up - b.down) - (a.up - a.down)).slice(0, 3);
-    $('#admStatTitle').textContent = 'Statistiques : ' + tabs[tab].label; $('#admAllTitle').textContent = 'Toutes les fiches : ' + tabs[tab].label;
     const pl = (n, w) => w + (n > 1 ? 's' : ''), masked = all.filter(r => r.hidden).length;
     $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, prog ? `${pl(open.length, 'ouvert')}, dont ${prog} ${voirie ? 'pris en charge' : 'en cours'}` : pl(open.length, 'ouvert'))}${kpi(done.length, voirie ? pl(done.length, 'réparé') + ' (dernières 24 h)' : pl(done.length, tab === 'projets' ? 'terminé' : 'réglé'))}${kpi(masked, pl(masked, 'masqué'))}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', voirie ? 'délai moyen avant réparé' : 'durée moyenne')}</div>
       <h4>Ouverts par type</h4>${bars(byCat, Math.max(...byCat.map(x => x[1])))}
@@ -1065,7 +1095,7 @@
       ${tab === 'projets' ? '' : `<h4>Les plus confirmés</h4>${best.length ? best.map(r => `<div class="bar-row"><span>${esc(r.title)}</span><span class="hint">${esc(r.place)}</span><b>${r.up - r.down}</b></div>`).join('') : '<span class="hint">Pas encore de données.</span>'}`}`;
   }
   $('#btnPrint').addEventListener('click', () => {
-    const open = reports.filter(r => inTab(r) && !r.hidden && r.status !== 'resolved').sort(byPriority);
+    const open = reports.filter(r => inAdm(r) && !r.hidden && r.status !== 'resolved').sort(byPriority);
     $('#printSheet').innerHTML = `<h1>Pithiviers · ${esc(tabs[tab].label)}</h1><p>Liste du ${esc(new Date().toLocaleDateString('fr-FR'))} — ${plural(open.length, 'fiche')}</p>
       <table><thead><tr><th>${esc(domains[curDomain()].sevLabel)}</th><th>Type</th><th>Fiche</th><th>Lieu</th>${tab === 'projets' ? '' : '<th>Avis</th>'}<th>Créée</th></tr></thead><tbody>${open.map(r =>
       `<tr><td>${esc(sevOf(r.domain, r.severity).label)}</td><td>${esc(catOf(r).label)}</td><td><b>${esc(r.title)}</b>${r.status === 'progress' ? ` (${progWord(r).toLowerCase()})` : ''}${r.description ? '<br>' + esc(r.description) : ''}</td><td>${esc(r.place)}${r.address ? '<br>' + esc(r.address) : ''}<br><small>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</small></td>${tab === 'projets' ? '' : `<td>+${r.up} / −${r.down}</td>`}<td>${esc(ago(r.createdAt))}</td></tr>`).join('')}</tbody></table>`;
@@ -1093,42 +1123,101 @@
     guarded(async () => { await api.setAccess(mail, $('#acRight').value === '1'); $('#acMail').value = ''; await renderAccess(); toast('Accès donné. La personne doit se connecter avec cette adresse.'); });
   });
 
-  /* Pastille sur le bouton Administration : photos à valider et fiches à examiner */
-  const toReview = () => reports.filter(r => r.hidden || r.flags > 0 || (r.status === 'resolved' && r.resolvedBy === 'votes'));
-  function paintBadge() {
-    const n = isAdmin() ? toReview().filter(r => !r.hidden || waiting(r) || r.flags > 0).length + reports.reduce((s, r) => s + r.photos.filter(p => !p.approved).length, 0) : 0, t = n ? `Administration : ${n} chose${n > 1 ? 's' : ''} à traiter` : 'Administration';
-    $('#admBadge').hidden = !n; $('#admBadge').textContent = n > 99 ? '99+' : n; $('#btnAdminOpen').title = t; $('#btnAdminOpen').setAttribute('aria-label', t);
+  /* Ce qui attend une décision : photos à valider, bâtiments privés à accepter, alertes d'abus et réparations annoncées par les votes */
+  function todo() {
+    const photos = reports.flatMap(r => r.photos.filter(p => !p.approved).map(p => ({ r, p }))), wait = reports.filter(waiting);
+    const flag = reports.filter(r => !waiting(r) && (r.flags > 0 || (!r.hidden && r.status === 'resolved' && r.resolvedBy === 'votes')));
+    return { photos, wait, flag, n: photos.length + wait.length + flag.length };
   }
-  async function renderAdmin() {
-    paintBadge(); renderStats(); renderAccess(); api.cleanDocs().catch(() => {});
-    const pend = reports.flatMap(r => r.photos.filter(p => !p.approved).map(p => ({ r, p })));
-    $('#admPhotoCount').textContent = pend.length ? `(${pend.length})` : '';
-    $('#adminPhotos').innerHTML = pend.length ? pend.map(({ r, p }) => `<div class="admin-item photo-item"><img class="photo" src="${esc(p.url)}" alt="Photo à valider" loading="lazy" referrerpolicy="no-referrer">
-      <div><b>${esc(r.title)}</b><span class="meta2">${esc(r.place)} · ${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}</span></div>
-      <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button><button class="btn small primary" type="button" data-ph="ok" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Valider</button><button class="btn small danger" type="button" data-ph="no" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Refuser</button></div></div>`).join('')
-      : '<span class="hint">Aucune photo en attente.</span>';
-    const flagged = toReview();
-    $('#admFlagCount').textContent = flagged.length ? `(${flagged.length})` : '';
-    $('#adminFlagged').innerHTML = flagged.length ? flagged.map(repRow).join('') : '<span class="hint">Rien à examiner pour le moment.</span>';
-    const all = reports.filter(r => inTab(r) && !flagged.includes(r)).sort(SORTS[admSort] || newest);
-    $('#adminAll').innerHTML = all.length ? all.slice(0, admMax).map(repRow).join('') + (all.length > admMax ? `<button class="btn" type="button" data-more>Afficher la suite (${all.length - admMax})</button>` : '') : `<span class="hint">${flagged.length ? 'Rien d’autre dans cet onglet.' : 'Aucune fiche dans cet onglet.'}</span>`;
-    try {
-      const users = await api.adminListUsers();
-      $('#adminUsers').innerHTML = users.length ? users.map(u => {
-        const id = isUuid(u.id) ? u.id : '', self = id === user.id;
-        return `<div class="admin-item"><div><b>${esc(u.display_name || 'Sans pseudo')}</b><span class="meta2">${esc(u.email || '')} · ${Number(u.reports_count) || 0} fiche(s)</span></div>
+  const short = n => n > 99 ? '99+' : String(n);
+  function paintBadge() {
+    const n = isAdmin() ? todo().n : 0, t = n ? `Administration : ${n} chose${n > 1 ? 's' : ''} à traiter` : 'Administration';
+    $('#admBadge').hidden = $('#admTodoCount').hidden = !n; $('#admBadge').textContent = $('#admTodoCount').textContent = short(n); $('#btnAdminOpen').title = t; $('#btnAdminOpen').setAttribute('aria-label', t);
+  }
+  function renderTodo() {
+    const t = todo(), put = (box, list, count, k, rows, html) => {
+      $(box).hidden = !rows.length; $(count).textContent = rows.length ? `(${rows.length})` : ''; $(list).innerHTML = rows.slice(0, admMax[k]).map(html).join('') + moreBtn(k, rows.length);
+    };
+    $('#admOk').hidden = t.n > 0;
+    put('#admBoxPhotos', '#adminPhotos', '#admPhotoCount', 'photos', t.photos, ({ r, p }) => `<div class="admin-item photo-item"><img class="photo" src="${esc(p.url)}" alt="Photo à valider" loading="lazy" referrerpolicy="no-referrer">
+      <div class="ph-txt"><b>${esc(r.title)}</b><span class="meta2">${r.domain === 'voirie' ? '' : esc(domains[r.domain].long) + ' · '}${esc(r.place)}</span></div>
+      <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button><button class="btn small primary" type="button" data-ph="ok" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Valider</button><button class="btn small danger" type="button" data-ph="no" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Refuser</button></div></div>`);
+    put('#admBoxWait', '#adminWait', '#admWaitCount', 'wait', t.wait, repRow);
+    put('#admBoxFlagged', '#adminFlagged', '#admFlagCount', 'flag', t.flag, repRow);
+  }
+  function renderAdmDom() {                                              // les onglets du site, avec leur nombre de fiches
+    $('#admDom').innerHTML = Object.entries(tabs).map(([k, t]) => `<button type="button" data-adom="${k}" aria-pressed="${k === tab}">${esc(t.short || t.label)}<i>${reports.filter(r => t.domains.includes(r.domain)).length}</i></button>`).join('');
+    const on = $('#admDom [aria-pressed=true]'), box = $('#admDom'); if (on) box.scrollLeft = on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2;
+  }
+  function renderFiches() {
+    const here = reports.filter(inAdm), q = plain(admQ.trim()), doneWord = domains[curDomain()].done + 'es';
+    $('#admState').innerHTML = Object.entries(STATES).map(([k, [l, f]]) => `<option value="${k}"${k === admState ? ' selected' : ''}>${esc(k === 'resolved' ? doneWord : k === 'progress' && tab === 'voirie' ? 'Prises en charge' : l)} (${here.filter(f).length})</option>`).join('');
+    const l = here.filter(STATES[admState][1]).filter(r => !q || matches(r, q)).sort(SORTS[admSort] || newest);
+    $('#adminAll').innerHTML = l.length ? l.slice(0, admMax.all).map(slimRow).join('') + moreBtn('all', l.length)
+      : `<p class="adm-none">${here.length ? (q ? `Rien ne correspond à « ${esc(admQ.trim())} ».` : 'Aucune fiche de ce genre ici.') + '<br><button class="btn small" type="button" data-admall>Tout afficher</button>' : 'Aucune fiche dans cet onglet.'}</p>`;
+  }
+  function paintUsers() {
+    const q = plain(admUserQ.trim()), l = admUsers.filter(u => !q || plain((u.display_name || '') + ' ' + (u.email || '')).includes(q));
+    $('#admUserCount').textContent = admUsers.length ? `(${admUsers.length})` : ''; $('#admUserSearch').hidden = admUsers.length < 6;
+    $('#adminUsers').innerHTML = l.length ? l.slice(0, admMax.users).map(u => {
+      const id = isUuid(u.id) ? u.id : '', self = id === user.id;
+      return `<div class="admin-item"><div><b>${esc(u.display_name || 'Sans pseudo')}</b><span class="meta2">${esc(u.email || '')} · ${plural(Number(u.reports_count) || 0, 'fiche')}</span></div>
           <div class="btns"><select data-role="${esc(id)}" aria-label="Rôle"${self ? ' disabled' : ''}><option value="user"${u.role === 'user' ? ' selected' : ''}>Utilisateur</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Administrateur</option></select>
           ${self ? '' : `<button class="btn small danger" type="button" data-deluser="${esc(id)}">Supprimer</button>`}</div></div>`;
-      }).join('') : '<span class="hint">Aucun compte.</span>';
-    } catch (e) { $('#adminUsers').innerHTML = `<span class="hint">${esc(e.message || 'Liste indisponible.')}</span>`; }
+    }).join('') + moreBtn('users', l.length) : `<span class="hint">${q ? 'Aucun compte ne correspond.' : 'Aucun compte.'}</span>`;
   }
-  const openAdmin = () => { renderAdmin(); if (!$('#dlgAdmin').open) $('#dlgAdmin').showModal(); };
-  $('#btnAdminOpen').addEventListener('click', openAdmin);
+  async function renderUsers() {
+    try { admUsers = await api.adminListUsers(); paintUsers(); }
+    catch (e) { $('#adminUsers').innerHTML = `<span class="hint">${esc(e.message || 'Liste indisponible.')}</span>`; }
+  }
+  /* Seule la section ouverte est redessinée : ça reste rapide même avec beaucoup de fiches */
+  async function renderAdmin() {
+    paintBadge();
+    document.querySelectorAll('#admTabs [data-sec]').forEach(b => { const on = b.dataset.sec === admSec; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; $('#admS-' + b.dataset.sec).hidden = !on; });
+    $('#admDom').hidden = admSec !== 'fiches' && admSec !== 'bilan'; if (!$('#admDom').hidden) renderAdmDom();
+    if (admSec === 'todo') renderTodo(); else if (admSec === 'fiches') renderFiches(); else if (admSec === 'bilan') renderStats();
+    else await Promise.all([renderAccess(), renderUsers()]);
+  }
+  function goSec(k) { if (!['todo', 'fiches', 'bilan', 'acces'].includes(k)) return; admSec = k; renderAdmin(); $('#admBody').scrollTop = 0; }
+  /* Ouverture : ce qui attend d'abord, sinon les fiches. Au retour d'une fiche (« Afficher »), on retrouve sa place. */
+  function openAdmin(sec, state) {
+    const back = sec ? null : admBack; admBack = null;
+    if (back === null) {
+      admSec = sec || (todo().n ? 'todo' : 'fiches'); admMax = { ...ADM_STEP }; admOpen = ''; admQ = admUserQ = ''; admState = STATES[state] ? state : ''; $('#admSearch').value = $('#admUserSearch').value = '';
+    }
+    if (!$('#dlgAdmin').open) $('#dlgAdmin').showModal();
+    renderAdmin(); $('#admBody').scrollTop = back || 0; api.cleanDocs().catch(() => {});
+  }
+  $('#admTabs').addEventListener('click', ev => { const b = ev.target.closest('[data-sec]'); if (b) goSec(b.dataset.sec); });
+  $('#admTabs').addEventListener('keydown', ev => {
+    const d = { ArrowRight: 1, ArrowLeft: -1 }[ev.key]; if (!d) return; ev.preventDefault();
+    const l = [...document.querySelectorAll('#admTabs [data-sec]')], b = l[(l.findIndex(x => x.dataset.sec === admSec) + d + l.length) % l.length]; goSec(b.dataset.sec); b.focus();
+  });
+  $('#admDom').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-adom]'); if (!b || !tabs[b.dataset.adom] || (b.dataset.adom === tab && !sub)) return;
+    tools.stop(); showTab(b.dataset.adom); frameTab(); admMax.all = ADM_STEP.all; admOpen = ''; renderAdmin();
+    const on = $('#admDom [aria-pressed=true]'); if (on) on.focus({ preventScroll: true });
+  });
+  const refilter = () => { admMax.all = ADM_STEP.all; admOpen = ''; renderFiches(); };
+  $('#admSearch').addEventListener('input', ev => { admQ = ev.target.value; refilter(); });
+  $('#admSort').addEventListener('change', ev => { admSort = SORTS[ev.target.value] ? ev.target.value : 'recent'; refilter(); });
+  $('#admState').addEventListener('change', ev => { admState = STATES[ev.target.value] ? ev.target.value : ''; refilter(); });
+  $('#admUserSearch').addEventListener('input', ev => { admUserQ = ev.target.value; admMax.users = ADM_STEP.users; paintUsers(); });
+  /* Une seule fiche dépliée à la fois */
+  $('#adminAll').addEventListener('toggle', ev => {
+    const d = ev.target; if (!d.matches || !d.matches('details.adm-row')) return;
+    if (d.open) { admOpen = d.dataset.id; $('#adminAll').querySelectorAll('details[open]').forEach(o => { if (o !== d) o.open = false; }); d.scrollIntoView({ block: 'nearest' }); }
+    else if (admOpen === d.dataset.id) admOpen = '';
+  }, true);
+  $('#btnAdminOpen').addEventListener('click', () => openAdmin());
   $('#btnAdminFromAcc').addEventListener('click', () => { $('#dlgAccount').close(); openAdmin(); });
 
   $('#dlgAdmin').addEventListener('click', ev => {
+    const mo = ev.target.closest('[data-more]');
+    if (mo) { const k = mo.dataset.more; if (!ADM_STEP[k]) return; admMax[k] += ADM_STEP[k]; return k === 'users' ? paintUsers() : void renderAdmin(); }
+    if (ev.target.closest('[data-admall]')) { admQ = admState = ''; $('#admSearch').value = ''; return refilter(); }
     const sh = ev.target.closest('[data-show]');                       // « Afficher » : on va sur le point et on ouvre sa fiche
-    if (sh) { const id = sh.dataset.id; if (!isUuid(id)) return; $('#dlgAdmin').close(); select(id); return; }
+    if (sh) { const id = sh.dataset.id; if (!isUuid(id)) return; admBack = $('#admBody').scrollTop; $('#dlgAdmin').close(); select(id); return; }
     const un = ev.target.closest('[data-unaccess]'), iv = ev.target.closest('[data-invite]');
     if (un) return void guarded(async () => { const m = un.dataset.unaccess; if (!await ask({ title: 'Retirer cet accès ?', text: `${m} ne verra plus aucun projet, dès maintenant.`, tone: 'warn', ok: 'Retirer' })) return; await api.removeAccess(m); await renderAccess(); toast('Accès retiré.'); });
     if (iv) { const a = document.createElement('a'); a.href = `mailto:${encodeURIComponent(iv.dataset.invite).replace('%40', '@')}?subject=${encodeURIComponent('Accès aux projets de Pithiviers')}&body=${encodeURIComponent(`Bonjour,\r\n\r\nVous avez maintenant accès à l’onglet « Projets » du site Pithiviers Signalements.\r\n\r\n1. Ouvrez ${location.origin + location.pathname}\r\n2. Touchez le bouton « Mon compte » en haut à droite.\r\n3. Créez un compte avec cette adresse e-mail (${iv.dataset.invite}) et validez le code reçu.\r\n\r\nL’onglet « Projets » apparaît alors en haut du site.\r\n\r\nCordialement,`)}`; return a.click(); }
