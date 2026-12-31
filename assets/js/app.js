@@ -281,13 +281,18 @@
     if (!keep) { selectedId = null; setHash(null); }
     paintTabs(); renderChips(); $('#list').scrollTop = 0; if (!keep) render();
   }
-  /* Changement d'onglet : si aucune fiche n'est visible sur la partie libre de la carte, on recadre dessus. */
+  /* Au démarrage et au changement d'onglet : la carte se place pour montrer les fiches, sans qu'aucune reste cachée sous un panneau.
+     Si la personne a elle-même bougé la carte, on ne recadre que lorsqu'il n'y a plus rien à voir. */
+  let moved = false;
+  ['pointerdown', 'wheel', 'keydown'].forEach(t => map.getContainer().addEventListener(t, () => { moved = true; }, { passive: true, capture: true }));
   function frameTab() {
+    if (selectedId || drawing || picking || tools.busy()) return;
     const list = visible().filter(canSee); if (!list.length) return;
     const a = clearArea(), pts = list.flatMap(r => r.geom ? geo.points(r.geom) : [[r.lat, r.lng]]), box = a.box;
     if (a.right - a.left < 80 || a.bottom - a.top < 80) return;
-    if (pts.some(q => { const p = map.latLngToContainerPoint(q), x = p.x + box.left, y = p.y + box.top; return x > a.left + 10 && x < a.right - 60 && y > a.top + 40 && y < a.bottom - 6; })) return;
+    if (pts[moved ? 'some' : 'every'](q => { const p = map.latLngToContainerPoint(q), x = p.x + box.left, y = p.y + box.top; return x > a.left + 10 && x < a.right - 60 && y > a.top + 40 && y < a.bottom - 6; })) return;
     map.flyToBounds(L.latLngBounds(pts), { paddingTopLeft: [a.left - box.left + 40, a.top - box.top + 50], paddingBottomRight: [box.right - a.right + 70, box.bottom - a.bottom + 30], maxZoom: 16, duration: .6 });
+    moved = false;
   }
   $('#tabs').addEventListener('click', ev => { const b = ev.target.closest('[data-tab]'); if (b && b.dataset.tab !== tab) { tools.stop(); showTab(b.dataset.tab); frameTab(); } });
   $('#subTabs').addEventListener('click', ev => { const b = ev.target.closest('[data-sub]'); if (!b) return; sub = domains[b.dataset.sub] ? b.dataset.sub : ''; filter.cats.clear(); if (selectedId) { selectedId = null; setHash(null); } paintTabs(); renderChips(); render(); });
@@ -1250,5 +1255,5 @@
 
   /* ========= Démarrage ========= */
   paintTabs(); renderChips(); render(); layoutSheet();
-  api.init().finally(() => { starting = false; }).then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).catch(e => { if (loadState !== 'ok') setNet('fail'); toast(e && e.message ? e.message : 'Connexion au serveur impossible.', 'error'); });
+  api.init().finally(() => { starting = false; }).then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).then(() => { if (!moved) frameTab(); }).catch(e => { if (loadState !== 'ok') setNet('fail'); toast(e && e.message ? e.message : 'Connexion au serveur impossible.', 'error'); });
 })();
