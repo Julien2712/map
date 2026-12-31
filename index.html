@@ -35,7 +35,7 @@
 <link rel="preconnect" href="https://tile.openstreetmap.org">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=43">
+<link rel="stylesheet" href="assets/css/style.css?v=44">
 </head>
 <body>
 
@@ -68,8 +68,8 @@
     </div>
     <div class="seg sub-tabs" id="subTabs" role="group" aria-label="Quels projets" hidden><button type="button" data-sub="" aria-pressed="true">Tous</button><button type="button" data-sub="projet_muni" aria-pressed="false">Municipaux</button><button type="button" data-sub="projet_prive" aria-pressed="false">Privés</button></div>
     <div class="strip three" id="strip" role="group" aria-label="Filtrer par gravité"></div>
-    <div class="search-wrap"><svg class="ico s-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2L17 17"/></svg>
-      <input class="search" id="search" type="search" placeholder="Rechercher une rue, un problème…" aria-label="Rechercher" maxlength="60" autocomplete="off"></div>
+    <form class="search-wrap" id="searchForm" role="search" autocomplete="off"><svg class="ico s-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2L17 17"/></svg>
+      <input class="search" id="search" name="recherche" type="search" placeholder="Rechercher une rue, un problème…" aria-label="Rechercher" maxlength="60" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore></form>
     <div class="filter-row">
       <label class="sortrow" for="sort"><span>Trier</span><select id="sort" aria-label="Ordre d'affichage"></select></label>
       <span id="mineSlot"></span>

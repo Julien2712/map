@@ -115,18 +115,32 @@
   let loadState = 'wait';
   const setNet = v => { loadState = v; if (v !== 'ok') renderList(); };
   const slowTimer = setTimeout(() => { if (loadState === 'wait') setNet('slow'); }, 15000);
+  const filtered = () => !!(filter.cats.size || filter.sev || filter.mine || filter.q);
+  function clearFilters() { filter.cats.clear(); filter.sev = null; filter.mine = false; filter.q = ''; $('#search').value = ''; }
+  /* Fiches de l'onglet affichables sans aucun filtre, et celles que le site garde de côté (masquées, réparées) */
+  const shownRule = r => team(r.domain) || (r.domain !== 'voirie' && !r.hidden) || (!r.hidden && r.status !== 'resolved');
+  function asideText() {                                                 // seulement pour les administrateurs : eux les voient dans l'administration
+    if (!isAdmin()) return ''; const l = reports.filter(r => inTab(r) && !shownRule(r)), h = l.filter(r => r.hidden), w = h.filter(r => r.domain === 'prive' && !r.flags).length, m = h.length - w, d = l.length - h.length;
+    const t = [w && `${w} en attente de ton accord`, m && plural(m, 'masquée'), d && plural(d, 'réparée')].filter(Boolean);
+    return t.length ? `${plural(l.length, 'fiche')} hors de la carte : ${t.join(', ')}.<br><button type="button" class="btn small" data-openadm>Voir dans l’administration</button>` : '';
+  }
   function emptyText() {
     if (loadState === 'wait') return '<span class="spin" aria-hidden="true"></span>Chargement des signalements…';
     if (loadState !== 'ok') return (loadState === 'slow' ? 'Ta connexion est lente, le chargement continue…' : 'Impossible de charger les signalements.<br>Vérifie ta connexion internet.') + '<br><button type="button" class="btn small" data-retry>Réessayer</button>';
     if (tab !== 'voirie' && !api.ready()) return isAdmin() ? 'Pour activer cet onglet, lance le fichier « A-LANCER.sql » dans Supabase, puis recharge la page.' : 'Cet onglet arrive bientôt.';
     if (filter.mine && !reports.some(r => myIds.has(r.id))) return (user.anonymous ? 'Tu n’as pas encore de signalement sur cet appareil.' : 'Aucun signalement fait avec ce compte.<br>Ceux faits avant de te connecter n’y sont pas rattachés.') + '<br><button type="button" class="btn small" data-allrep>Voir tous les signalements</button>';
     if (filter.mine && !reports.some(r => inTab(r) && myIds.has(r.id))) return 'Rien de toi dans cet onglet.<br><button type="button" class="btn small" data-allrep>Voir toutes les fiches</button>';
-    if (filter.cats.size || filter.sev || filter.mine || filter.q) return 'Rien ne correspond à ces filtres.';
+    if (filtered()) {
+      const n = reports.filter(r => inTab(r) && shownRule(r)).length;
+      return (filter.q ? `Rien ne correspond à « ${esc(filter.q)} ».` : 'Rien ne correspond à ces filtres.') + (n ? `<br>${plural(n, 'fiche')} ${n > 1 ? 'sont cachées' : 'est cachée'} par ${filter.q ? 'la recherche' : 'les filtres'}.<br><button type="button" class="btn small" data-allrep>Tout afficher</button>` : '');
+    }
+    const aside = asideText(); if (aside) return aside;
     return tab === 'voirie' ? 'Aucun signalement ne correspond.<br>Un problème près de chez toi ? Signale-le !' : tab === 'projets' ? (isTeamUser() ? 'Aucun projet pour le moment.<br>Ajoute le premier avec le bouton ＋ en haut.' : 'Aucun projet pour le moment.') : 'Aucun bâtiment pour le moment.<br>Ajoute le premier avec le bouton ＋ en haut.';
   }
   function renderList() {
     const list = visible(), n = list.length;
     $('#count').textContent = loadState !== 'ok' && !n ? (loadState === 'fail' ? 'Connexion impossible' : 'Chargement…') : plural(n, domains[curDomain()].one) + (tab !== 'voirie' || filter.mine ? '' : ' ouvert' + (n > 1 ? 's' : ''));
+    if (loadState === 'ok' && filtered()) { const all = reports.filter(r => inTab(r) && shownRule(r)).length; if (all > n) $('#count').textContent += ` sur ${all}`; }
     $('#btnList').disabled = !n;
     $('#list').innerHTML = n ? list.map(r =>
       `<button type="button" class="evt ${catClass(r)}${r.status === 'resolved' ? ' resolved' : ''}" data-id="${esc(r.id)}" aria-current="${r.id === selectedId}">
@@ -388,17 +402,25 @@
   };
   $('#chips').addEventListener('click', onFilterClick);
   $('#mineSlot').addEventListener('click', onFilterClick);
-  $('#btnReset').addEventListener('click', () => { filter.cats.clear(); filter.sev = null; filter.mine = false; filter.q = ''; $('#search').value = ''; renderChips(); render(); });
+  $('#btnReset').addEventListener('click', () => { clearFilters(); renderChips(); render(); });
   $('#strip').addEventListener('click', ev => {
     const b = ev.target.closest('[data-sev]'); if (!b) return;
     const s = Number(b.dataset.sev); filter.sev = filter.sev === s ? null : s; renderChips(); render();
   });
   $('#sort').innerHTML = sortOptions('prio');
   $('#sort').addEventListener('change', ev => { filter.sort = SORTS[ev.target.value] ? ev.target.value : 'prio'; render(); });
-  $('#search').addEventListener('input', ev => { filter.q = ev.target.value.trim().slice(0, 60); renderChips(); render(); });
+  /* Le navigateur ou un gestionnaire de mots de passe écrit parfois l'e-mail du compte dans cette case : tout serait filtré sans raison.
+     On n'accepte donc que ce que la personne tape elle-même. */
+  $('#searchForm').addEventListener('submit', ev => { ev.preventDefault(); $('#search').blur(); });
+  $('#search').addEventListener('input', ev => {
+    const s = ev.target, v = s.value.trim().slice(0, 60);
+    if (v && (document.activeElement !== s || (user.email && v.toLowerCase() === user.email.toLowerCase()))) { s.value = filter.q; return; }
+    filter.q = v; renderChips(); render();
+  });
   $('#list').addEventListener('click', ev => {
     if (ev.target.closest('[data-retry]')) return location.reload();
-    if (ev.target.closest('[data-allrep]')) { filter.mine = false; renderChips(); return render(); }
+    if (ev.target.closest('[data-openadm]')) return isAdmin() ? openAdmin() : undefined;
+    if (ev.target.closest('[data-allrep]')) { clearFilters(); renderChips(); return render(); }
     const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) select(b.dataset.id); });
 
   /* Fiche en grand (PC) : la même fiche est déplacée dans une fenêtre, avec les images à gauche et les infos à droite. */
