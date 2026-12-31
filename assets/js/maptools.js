@@ -191,7 +191,7 @@ Pith.mapTools = map => {
   map.on('moveend', paintNames);
   /* Le panneau ne passe jamais sous les onglets : il défile s'il manque de place */
   function fitPop() { const p = q('#layerPop'); if (p.hidden) return; p.style.maxHeight = ''; const t = document.querySelector('#tabs'), top = (getComputedStyle(t).position === 'absolute' ? t : document.querySelector('.topbar')).getBoundingClientRect().bottom + 8, r = p.getBoundingClientRect(); p.style.maxHeight = Math.max(150, r.bottom - top) + 'px'; }
-  const pop = on => { q('#layerPop').hidden = !on; if (on) fitPop(); tool('layers').setAttribute('aria-expanded', String(on)); };
+  const pop = on => { if (q('#layerPop').hidden === !on) return; q('#layerPop').hidden = !on; document.dispatchEvent(new CustomEvent('pith:pop', { detail: on })); if (on) { fitPop(); setTimeout(fitPop, 320); } tool('layers').setAttribute('aria-expanded', String(on)); };
   box.addEventListener('click', ev => {
     const b = ev.target.closest('[data-tool]'), s = ev.target.closest('[data-base]');
     if (s) { st.base = s.dataset.base === 'photo' ? 'photo' : 'plan'; return keep(); }

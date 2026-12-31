@@ -341,7 +341,7 @@ progress.bar.sevbar-1{color:var(--moss)}progress.bar.sevbar-2{color:#c28a1e}prog
 .logo-dark{display:none}
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
-  --paper:#121815; --paper-2:#1c2520; --ink:#ebe7da; --ink-soft:#a3aea6; --green:#8fbf9f; --btn:#3d7a59; --btn-hover:#4a8f69;
+  --paper:#121815; --paper-2:#1c2520; --ink:#ebe7da; --ink-soft:#a3aea6; --green:#8fbf9f; --btn:#3d7a59; --btn-hover:#428060;
   --moss:#8aab78; --clay:#d9764a; --line:#2f3b34; --white:#19211d; --danger:#ff8a76; --sev2:#e0b04f;
   --shadow:0 6px 24px rgba(0,0,0,.5); --map-bg:#2d2a26; --attr-bg:rgba(25,33,29,.85); color-scheme:dark;}
   :root:not([data-theme="light"]) .cat-voirie{--c:#e3815a}
@@ -358,7 +358,7 @@ progress.bar.sevbar-1{color:var(--moss)}progress.bar.sevbar-2{color:#c28a1e}prog
   :root:not([data-theme="light"]) .meter.resolved i.on{background:#5d665f}
 }
 :root[data-theme="dark"]{
-  --paper:#121815; --paper-2:#1c2520; --ink:#ebe7da; --ink-soft:#a3aea6; --green:#8fbf9f; --btn:#3d7a59; --btn-hover:#4a8f69;
+  --paper:#121815; --paper-2:#1c2520; --ink:#ebe7da; --ink-soft:#a3aea6; --green:#8fbf9f; --btn:#3d7a59; --btn-hover:#428060;
   --moss:#8aab78; --clay:#d9764a; --line:#2f3b34; --white:#19211d; --danger:#ff8a76; --sev2:#e0b04f;
   --shadow:0 6px 24px rgba(0,0,0,.5); --map-bg:#2d2a26; --attr-bg:rgba(25,33,29,.85); color-scheme:dark;}
 :root[data-theme="dark"] .cat-voirie{--c:#e3815a}
@@ -903,3 +903,14 @@ body.picking .topbar,body.drawing:not(.measuring) .topbar{pointer-events:none;op
 .plot-popup .leaflet-popup-content{margin:14px 16px}
 .plot-popup .leaflet-popup-close-button{color:var(--ink-soft)!important}
 .mt-check input{flex:none}
+
+/* ===== v45 ===== */
+/* Nom des zones du PLU : pastille claire, lisible sur le plan clair, sombre ou la photo aérienne */
+.plu-name{text-shadow:none;width:auto!important;height:auto!important;margin:0!important}
+.plu-name span{position:absolute;transform:translate(-50%,-50%);padding:1px 6px;border-radius:6px;background:rgba(255,255,255,.94);color:#1f2a24!important;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+#btnAdminOpen{position:relative}
+.adm-badge{position:absolute;top:-4px;right:-4px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#b3372a;color:#fff;font:700 11.5px/19px var(--sans);text-align:center;font-style:normal}
+.adm-badge[hidden]{display:none}
+.photo-grid:empty{margin:0}
+.photo-grid:empty + .hint{margin-top:8px}
+#adminAll [data-more]{justify-content:center;text-align:center}

@@ -83,8 +83,9 @@ Pith.output = (() => {
   function listCsv(list, sheets) {
     const fields = []; for (const dom of new Set(list.map(r => r.domain))) for (const f of model.fieldsOf(dom)) if (!fields.some(x => x.k === f.k)) fields.push(f);
     const used = fields.filter(f => list.some(r => (sheets.get(r.id) || {}).details?.[f.k] !== undefined));
-    return csv([['N°', 'Onglet', 'Importance', 'Titre', 'Type', 'Lieu', 'Adresse', 'Description', 'Suivi', 'Avis +', 'Avis -', 'Créé le', 'Latitude', 'Longitude', 'Tracé', ...used.map(f => f.label), 'Lien'],
-      ...list.map((r, i) => { const s = (sheets.get(r.id) || {}).details || {}; return [i + 1, domains[r.domain].long, sev(r), r.title, Pith.catOf(r).label, r.place, r.address, r.description, status(r), r.up, r.down, day(r.createdAt), String(r.lat).replace('.', ','), String(r.lng).replace('.', ','), r.geom ? geo.describe(r.geom) : '', ...used.map(f => s[f.k] === undefined ? '' : typeof s[f.k] === 'number' ? String(s[f.k]).replace('.', ',') : model.show(f, s[f.k])), link(r)]; })]);
+    const votes = list.some(r => !domains[r.domain].team);                 // les projets n'ont pas d'avis
+    return csv([['N°', 'Onglet', 'Importance', 'Titre', 'Type', 'Lieu', 'Adresse', 'Description', 'Suivi', ...(votes ? ['Avis +', 'Avis -'] : []), 'Créé le', 'Latitude', 'Longitude', 'Tracé', ...used.map(f => f.label), 'Lien'],
+      ...list.map((r, i) => { const s = (sheets.get(r.id) || {}).details || {}; return [i + 1, domains[r.domain].long, sev(r), r.title, Pith.catOf(r).label, r.place, r.address, r.description, status(r), ...(votes ? [r.up, r.down] : []), day(r.createdAt), String(r.lat).replace('.', ','), String(r.lng).replace('.', ','), r.geom ? geo.describe(r.geom) : '', ...used.map(f => s[f.k] === undefined ? '' : typeof s[f.k] === 'number' ? String(s[f.k]).replace('.', ',') : model.show(f, s[f.k])), link(r)]; })]);
   }
 
   /* ----- Brouillon d'e-mail avec le PDF déjà joint (.eml : s'ouvre dans Outlook ou Thunderbird, prêt à envoyer) ----- */

@@ -35,7 +35,7 @@
 <link rel="preconnect" href="https://tile.openstreetmap.org">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=44">
+<link rel="stylesheet" href="assets/css/style.css?v=45">
 </head>
 <body>
 
@@ -50,7 +50,7 @@
   <nav class="tabs-main" id="tabs" aria-label="Onglets"></nav>
   <button class="btn primary" id="btnAdd" type="button"><span aria-hidden="true">＋</span><span class="lbl">Signaler un problème</span></button>
   <button class="btn icon" id="btnHelp" type="button" aria-label="Comment ça marche" title="Comment ça marche"><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.500"/><path d="M7.800 8a2.300 2.300 0 114 1.500c-.8.800-1.800 1.200-1.800 2.500M10 14.300v.1"/></svg></button>
-  <button class="btn icon" id="btnAdminOpen" type="button" aria-label="Administration" title="Administration" hidden><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.500l6 2.200v4.600c0 3.700-2.500 6.600-6 8.200-3.500-1.600-6-4.500-6-8.200V4.700z"/><path d="M7.500 10l1.800 1.800 3.200-3.600"/></svg></button>
+  <button class="btn icon" id="btnAdminOpen" type="button" aria-label="Administration" title="Administration" hidden><i class="adm-badge" id="admBadge" aria-hidden="true" hidden></i><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.500l6 2.200v4.600c0 3.700-2.500 6.600-6 8.200-3.500-1.600-6-4.500-6-8.200V4.700z"/><path d="M7.500 10l1.800 1.800 3.200-3.600"/></svg></button>
   <button class="btn icon" id="btnAccount" type="button" aria-label="Mon compte" title="Mon compte"><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="7" r="3"/><path d="M4 16.500c.8-3 3-4.500 6-4.500s5.200 1.500 6 4.500"/></svg></button>
 </header>
 
@@ -89,7 +89,7 @@
 <article class="float card" id="card" aria-live="polite"></article>
 
 <div class="float banner" id="banner" role="status">
-  <span>Touche la carte pour placer le problème</span>
+  <span id="bannerTxt">Touche la carte pour placer le problème</span>
   <button class="btn small" id="cancelPick" type="button">Annuler</button>
 </div>
 
@@ -118,7 +118,7 @@
         <input id="fPhoto" type="file" accept="image/*,application/pdf" multiple class="file">
       </div>
       <div id="photoGrid" class="photo-grid" aria-live="polite"></div>
-      <p class="hint">Pas de visage, de plaque d'immatriculation ni de personne reconnaissable. Tes photos seront visibles par tous après un contrôle rapide par un administrateur ; elles sont réduites et leurs données cachées (GPS, appareil) sont supprimées. Un PDF est transformé en images, une par page.</p>
+      <p class="hint" id="fPhotoHint">Pas de visage, de plaque d'immatriculation ni de personne reconnaissable. Tes photos seront visibles par tous après un contrôle rapide par un administrateur ; elles sont réduites et leurs données cachées (GPS, appareil) sont supprimées. Un PDF est transformé en images, une par page.</p>
     </div>
     <div class="field">
       <label>Position sur la carte</label>
@@ -154,7 +154,7 @@
 <dialog id="dlgDup" aria-labelledby="dupTitle">
   <div class="dlg">
     <h2 id="dupTitle">Déjà signalé ici ?</h2>
-    <p class="lead">Un signalement existe tout près. C'est peut-être le même problème : dans ce cas, confirme-le plutôt que d'en créer un second, ça renforce sa fiabilité.</p>
+    <p class="lead" id="dupLead">Un signalement existe tout près. C'est peut-être le même problème : dans ce cas, confirme-le plutôt que d'en créer un second, ça renforce sa fiabilité.</p>
     <div class="admin-list" id="dupList"></div>
     <div class="actions">
       <button class="btn" type="button" id="dupCancel">Retour</button>
@@ -169,7 +169,7 @@
     <h2 id="accTitle">Mon compte</h2>
 
     <div id="accGuest">
-      <p class="lead">Tu n'as <b>pas besoin de compte</b> pour signaler ou voter. Un compte sert seulement à retrouver tes signalements sur tous tes appareils.</p>
+      <p class="lead">Tu n'as <b>pas besoin de compte</b> pour signaler ou voter. Un compte sert à retrouver tes signalements sur tous tes appareils, et à voir l'onglet Projets si tu y es invité.</p>
       <div class="tabs" role="tablist">
         <button class="chip" type="button" role="tab" id="tabSignup" aria-pressed="true">Créer un compte</button>
         <button class="chip" type="button" role="tab" id="tabLogin" aria-pressed="false">Se connecter</button>
