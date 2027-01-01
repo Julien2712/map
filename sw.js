@@ -1,10 +1,10 @@
 'use strict';
 /* Service worker : permet d'installer le site sur l'écran d'accueil et de l'ouvrir même sans réseau.
    Seul le contenu du site lui-même est mis en cache (jamais la base de données ni les tuiles de carte). */
-const CACHE = 'pith-v47';
-const SHELL = ['./', 'index.html', 'assets/css/style.css?v=47', 'assets/css/fonts.css', 'assets/vendor/leaflet/leaflet.css',
-  'assets/vendor/leaflet/leaflet.js', 'assets/vendor/supabase/supabase.js', 'assets/js/config.js?v=47', 'assets/js/utils.js?v=47', 'assets/js/model.js?v=47', 'assets/js/api-local.js?v=47',
-  'assets/js/api-supabase.js?v=47', 'assets/js/captcha.js?v=47', 'assets/js/theme.js?v=47', 'assets/js/api.js?v=47', 'assets/js/maptools.js?v=47', 'assets/js/sketch.js?v=47', 'assets/js/docs.js?v=47', 'assets/js/export.js?v=47', 'assets/js/app.js?v=47', 'assets/img/logo.svg?v=5', 'assets/img/logo-dark.svg?v=5'];
+const CACHE = 'pith-v48';
+const SHELL = ['./', 'index.html', 'assets/css/style.css?v=48', 'assets/css/fonts.css', 'assets/vendor/leaflet/leaflet.css',
+  'assets/vendor/leaflet/leaflet.js', 'assets/vendor/supabase/supabase.js', 'assets/js/config.js?v=48', 'assets/js/utils.js?v=48', 'assets/js/model.js?v=48', 'assets/js/api-local.js?v=48',
+  'assets/js/api-supabase.js?v=48', 'assets/js/captcha.js?v=48', 'assets/js/theme.js?v=48', 'assets/js/api.js?v=48', 'assets/js/maptools.js?v=48', 'assets/js/sketch.js?v=48', 'assets/js/docs.js?v=48', 'assets/js/export.js?v=48', 'assets/js/app.js?v=48', 'assets/img/logo.svg?v=5', 'assets/img/logo-dark.svg?v=5'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

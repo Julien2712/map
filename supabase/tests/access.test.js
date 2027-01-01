@@ -11,7 +11,7 @@ const conn = { host: 'localhost', port: 54329, user: 'postgres', password: 'pw',
   await pg.initialise(); await pg.start();
   const admin = new Client(conn); await admin.connect();
   await admin.query(sql('stub.sql'));
-  const files = fs.readdirSync(__dirname + '/supabase/migrations').sort().filter(f => !/retention/.test(f)), last = files.pop();
+  const files = fs.readdirSync(__dirname + '/supabase/migrations').sort().filter(f => !/retention/.test(f)), after = files.splice(files.findIndex(f => /acces_sur_invitation/.test(f)) + 1), last = files.pop();
   for (const f of files) await admin.query(sql('supabase/migrations/' + f));
   // données d'avant la mise à jour
   const mk = async (email, conf = true, anon = false, name = null) => { const id = (await admin.query('insert into auth.users (email,is_anonymous,email_confirmed_at,raw_user_meta_data) values ($1,$2,$3,$4) returning id', [email, anon, conf ? new Date() : null, { accepted_terms: 'true', display_name: name || '' }])).rows[0].id; if (!anon) await admin.query("insert into public.profiles (id,display_name,role,terms_version) values ($1,$2,'user','1')", [id, name]); return id; };
@@ -25,6 +25,7 @@ const conn = { host: 'localhost', port: 54329, user: 'postgres', password: 'pw',
   for (const p of [doc(1), doc(2)]) await admin.query("insert into storage.objects (bucket_id,name) values ('report-docs',$1)", [p]);
   const ph0 = `${U0}/33333333-3333-4333-8333-000000000001.jpg`; await admin.query('insert into public.report_photos (report_id,path,approved) values ($1,$2,false)', [V1, ph0]); await admin.query("insert into storage.objects (bucket_id,name) values ('report-photos',$1)", [ph0]);
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/' + last));
+  for (const f of after) await admin.query(sql('supabase/migrations/' + f));
   await admin.query(sql('supabase/A-LANCER.sql'));
   console.log('\n[Mise à jour lancée 3 fois sans erreur]');
   const val = async (q, p) => (await admin.query(q, p)).rows;
@@ -79,6 +80,7 @@ const conn = { host: 'localhost', port: 54329, user: 'postgres', password: 'pw',
   r = await as(L, 'select id from public.reports where id=$1', [P1]); ok('même en demandant la fiche par son numéro', r.n === 0, r);
   r = await as(L, 'select data from public.report_details'); ok('critères : seulement ceux de ses onglets', r.n === 1 && r.rows[0].data.usage === 'Gymnase', r);
   const LV = (await as(L, ...ins('voirie', 'voirie'))).rows[0].id; ok('Lucie crée en voirie', !!LV);
+  r = await as(L, ...ins('voirie', 'securite')); ok('nouveau type « Sécurité »', !r.err, r);
   for (const [d, c] of [['muni', 'sport'], ['prive', 'urbanisme'], ['projet_etat', 'etude'], ['verrue', 'urbaine'], ['local', 'vacant'], ['orient', 'douces']]) { r = await as(L, ...ins(d, c)); ok(`Lucie ne crée pas en ${d}`, !!r.err, r); }
   r = await as(L, "update public.reports set title='Modifié' where id=$1", [V1]); ok('modification : toute la voirie', r.n === 1, r);
   r = await as(L, "update public.reports set title='Modifié' where id=$1", [M1]); ok('lecture seule : rien en municipaux', denied(r), r);

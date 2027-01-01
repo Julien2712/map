@@ -24,7 +24,7 @@ window.Pith = {
     voirie: {
       right: 'voirie', votes: true, icon: 'goutte',
       label: 'Voirie', long: 'Voirie et propreté', one: 'signalement', many: 'signalements',
-      add: 'Signaler un problème', titleLabel: 'Qu’est-ce qui est dégradé ?', titleHint: 'Trottoir cassé, lampadaire éteint…',
+      add: 'Signaler un problème', titleLabel: 'Sujet du signalement', titleHint: 'Trottoir cassé, lampadaire éteint…',
       descHint: 'Depuis quand ? Qu’est-ce qui est dangereux ?', catLabel: 'Type de problème', place: 'le problème',
       sevLabel: 'Gravité', up: 'Toujours dégradé', down: 'Réparé ou faux', done: 'Réparé', doneAct: 'Marquer réparé',
       cats: {
@@ -33,6 +33,7 @@ window.Pith = {
         proprete:  { label: 'Propreté & déchets' },
         mobilier:  { label: 'Mobilier urbain' },
         nature:    { label: 'Espaces verts' },
+        securite:  { label: 'Sécurité', tone: 'violet' },
         autre:     { label: 'Autre' }
       }
     },

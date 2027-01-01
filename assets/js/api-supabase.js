@@ -18,6 +18,7 @@ Pith.backends.supabase = (() => {
     const m = String(error.message || '');
     if (error.code === '42501' || /permission denied|row-level security/i.test(m)) return new Error('Action non autorisée.');
     if (error.code === 'P0001' || error.code === '22023' || error.code === '23514') {
+      if (/reports_category_check/.test(m)) return new Error('Ce type n’est pas encore activé : un administrateur doit lancer le dernier fichier SQL dans Supabase.');
       if (error.code === '23514') return new Error('Certaines valeurs ne sont pas acceptées.');
       return new Error(m);
     }
