@@ -1,7 +1,7 @@
 {
-  "name": "Pithiviers · Signalements",
-  "short_name": "Signalements",
-  "description": "Signale ce qui est dégradé dans l'espace public à Pithiviers.",
+  "name": "Pithiviers d'un coup d'œil",
+  "short_name": "Pithiviers",
+  "description": "La carte partagée de la ville : voirie, bâtiments, commerces, projets et grandes orientations.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
@@ -9,8 +9,8 @@
   "background_color": "#f5f2e9",
   "theme_color": "#2f4a3a",
   "icons": [
-    { "src": "assets/img/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "assets/img/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "assets/img/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "assets/img/icon-192.png?v=5", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/img/icon-512.png?v=5", "sizes": "512x512", "type": "image/png" },
+    { "src": "assets/img/icon-maskable-512.png?v=5", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

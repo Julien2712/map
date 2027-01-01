@@ -152,6 +152,9 @@ const conn = { host: 'localhost', port: 54329, user: 'postgres', password: 'pw',
   r = await as(MC, ...ins('orient', 'douces', { icon: 'pelle', points: [pt, { p: [48.171, 2.252], i: 'pont' }], sketch: [good, { ...good, t: 'arrow', d: true }, { t: 'text', c: '#aa3300', w: 3, s: 'Voie verte', pts: [[48.17, 2.25]] }] })); ok('icône, plusieurs repères et esquisse', !r.err, r);
   for (const [n, x] of [['icône douteuse', { icon: '<x>' }], ['repère hors commune', { points: [{ p: [45, 2] }] }], ['31 repères', { points: Array(31).fill(pt) }], ['repère avec autre chose', { points: [{ ...pt, x: 1 }] }], ['repère null', { points: [{ p: null }] }], ['liste vide', { points: [] }], ['couleur CSS', { sketch: [{ ...good, c: 'red;x' }] }], ['dessin inconnu', { sketch: [{ ...good, t: 'image' }] }], ['texte avec balise', { sketch: [{ t: 'text', c: '#aa3300', w: 3, s: '<img>', pts: [[48.17, 2.25]] }] }], ['trait sans points', { sketch: [{ ...good, pts: [[48.17, 2.25]] }] }], ['501 points', { sketch: [{ ...good, pts: Array(501).fill([48.17, 2.25]) }] }], ['81 dessins', { sketch: Array(81).fill(good) }], ['épaisseur', { sketch: [{ ...good, w: 99 }] }]]) { r = await as(MC, ...ins('orient', 'douces', x)); ok(n + ' : refusé', !!r.err, r); }
 
+  console.log('\n[Requêtes du site]');
+  const cols = /const COLS = '([^']+)'/.exec(fs.readFileSync(__dirname + '/api-supabase.js', 'utf8'))[1]; r = await as(MC, `select ${cols} from public.reports order by created_at desc, id limit 1000`); ok('la liste des fiches demandée par le site est acceptée', !r.err && r.n > 3, r.err);
+
   console.log('\n[Comptes]');
   await as(ADM, "update public.members set sensitive=false where email='marc@x.fr'"); r = await as(MC, 'select * from public.report_private'); ok('autorisation retirée : effet immédiat', r.n === 0, r);
   await as(ADM, "delete from public.members where email='marc@x.fr'"); r = await as(MC, 'select * from public.reports'); ok('invitation retirée : plus rien', r.n === 0, r);

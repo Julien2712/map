@@ -1,27 +1,23 @@
 'use strict';
-/* Backend Supabase. Chaque visiteur reçoit en silence une session ANONYME (pas de compte, pas d'e-mail) :
-   elle sert à retrouver ses signalements, à ne voter qu'une fois et à limiter les abus.
-   Un compte (e-mail + mot de passe) est facultatif et se « branche » sur cette session. */
+/* Backend Supabase. Le site est réservé aux personnes invitées : sans compte (e-mail + mot de passe) invité par un administrateur,
+   la base ne renvoie rien. Les droits (par onglet, et sur les infos sensibles) sont vérifiés par la base, jamais seulement par le site. */
 Pith.backends = Pith.backends || {};
 Pith.backends.supabase = (() => {
   const { config, model, utils } = Pith;
-  const COLS = 'id,title,category,severity,place,address,description,lat,lng,up_count,down_count,flag_count,status,resolved_by,resolved_at,hidden,created_at,updated_at';
-  let ready = true;                                                       // faux tant que « A-LANCER.sql » n'a pas été lancé : seul l'onglet Voirie marche alors
-  const cols = () => ready ? COLS + ',domain,geom' : COLS;
-  const missing = e => !!e && (/^(42703|42P01|PGRST202|PGRST204|PGRST205)$/.test(e.code || '') || /does not exist|schema cache/i.test(e.message || ''));
+  const COLS = 'id,domain,title,category,severity,place,address,description,lat,lng,geom,icon,points,sketch,project_id,up_count,down_count,flag_count,status,resolved_by,resolved_at,hidden,created_at,updated_at';
+  const missing = e => !!e && (/^(42703|42P01|42883|PGRST202|PGRST204|PGRST205)$/.test(e.code || '') || /does not exist|schema cache/i.test(e.message || ''));
+  const NOBODY = { id: null, anonymous: true, email: null, role: null, name: null, member: false, sensitive: false, rights: {}, setup: false };
   const listeners = [];
   // Avant init() (ou si la bibliothèque n'a pas pu se charger), toute action renvoie un message clair.
   let sb = new Proxy({}, { get() { throw new Error('Connexion au serveur impossible. Recharge la page.'); } });
-  let pendingSignup = null, cur = { id: null, anonymous: true, email: null, role: null, name: null, level: 0 };
+  let pendingSignup = null, cur = { ...NOBODY };
 
   // Traduit les erreurs techniques en messages clairs (les messages de la base sont déjà en français).
   function fail(error, fallback) {
-    if (/reports_geom_check/.test(error.message || '')) return new Error('Pour enregistrer des parcelles, un administrateur doit d’abord lancer le nouveau fichier « A-LANCER.sql » dans Supabase.');
     if (!error) return null;
     const m = String(error.message || '');
     if (error.code === '42501' || /permission denied|row-level security/i.test(m)) return new Error('Action non autorisée.');
     if (error.code === 'P0001' || error.code === '22023' || error.code === '23514') {
-      if (/reports_status_check/.test(m)) return new Error('Lance d’abord dans Supabase le SQL « status_progress » pour activer ce statut.');
       if (error.code === '23514') return new Error('Certaines valeurs ne sont pas acceptées.');
       return new Error(m);
     }
@@ -37,29 +33,23 @@ Pith.backends.supabase = (() => {
   async function refreshUser() {
     const { data } = await sb.auth.getSession();
     const u = data && data.session && data.session.user;
-    if (!u) { cur = { id: null, anonymous: true, email: null, role: null, name: null, level: 0 }; return; }
-    cur = { id: u.id, anonymous: !!u.is_anonymous, email: u.email || null, role: null, name: null, level: 0 };
-    if (!cur.anonymous) {
-      const read = () => sb.from('profiles').select('role,display_name').eq('id', u.id).maybeSingle();
-      let p = await read();
-      if (!p.data) { await sb.rpc('complete_signup'); p = await read(); }  // crée le profil la 1re fois seulement
-      if (p.data) { cur.role = p.data.role === 'admin' ? 'admin' : 'user'; cur.name = p.data.display_name || null; }
-      const a = await sb.rpc('my_access');                                 // 0 = public, 1 = invité (lecture), 2 = peut modifier ou admin
-      cur.level = a.error ? (cur.role === 'admin' ? 2 : 0) : [0, 1, 2].includes(a.data) ? a.data : 0;
+    if (!u) { cur = { ...NOBODY }; return; }
+    if (u.is_anonymous) { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); cur = { ...NOBODY }; return; }   // ancienne session de visiteur : elle n'ouvre plus rien
+    const next = { ...NOBODY, id: u.id, anonymous: false, email: u.email || null, role: 'user' };
+    const read = () => sb.from('profiles').select('role,display_name').eq('id', u.id).maybeSingle();
+    let p = await read();
+    if (!p.data && !p.error) { await sb.rpc('complete_signup'); p = await read(); }   // crée le profil la 1re fois seulement
+    if (p.data) { next.role = p.data.role === 'admin' ? 'admin' : 'user'; next.name = p.data.display_name || null; }
+    const a = await sb.rpc('my_rights');
+    if (a.error) { if (missing(a.error)) next.setup = true; else throw fail(a.error, 'Impossible de vérifier tes droits. Réessaie.'); }
+    else if (a.data && typeof a.data === 'object') {
+      next.member = a.data.member === true; next.sensitive = a.data.sensitive === true;
+      for (const k of Object.keys(a.data.tabs || {})) next.rights[k] = [1, 2].includes(a.data.tabs[k]) ? a.data.tabs[k] : 0;
     }
+    cur = next;
   }
-  /* La session anonyme n'est créée qu'à la 1re action (signaler, voter…), pas à la simple visite :
-     moins de données, et le captcha n'est demandé qu'à ceux qui agissent. */
-  async function ensureSession() {
-    const { data } = await sb.auth.getSession();
-    if (data.session && data.session.user.id === cur.id) return;          // session déjà connue : rien à recharger
-    if (!data.session) {
-      const captchaToken = await Pith.captcha.token();
-      check(await sb.auth.signInAnonymously(captchaToken ? { options: { captchaToken } } : undefined), 'Impossible d’ouvrir une session.');
-    }
-    await refreshUser();
-  }
-  const ghost = () => !cur.id;                                           // pas encore de session : rien à lire côté « mes données »
+  const ensureSession = async () => { if (!cur.id) throw new Error('Connecte-toi d’abord.'); };
+  const ghost = () => !cur.id;
 
   const chunks = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
   /* Liens de photos déjà obtenus, réutilisés pendant 50 min : la même image n'est pas retéléchargée à chaque vote. Vidé quand on change de session. */
@@ -81,7 +71,7 @@ Pith.backends.supabase = (() => {
     for (const x of ph) { if (!by.has(x.report_id)) by.set(x.report_id, []); by.get(x.report_id).push({ id: x.id, path: x.path, approved: x.approved === true, signed: (signed.get(x.path) || {}).url }); }
     return list.map(r => model.fromRow({ ...r, photos: by.get(r.id) || [] })).filter(Boolean);
   }
-  const one = async id => (await withPhotos([check(await sb.from('reports').select(cols()).eq('id', id).single())]))[0];
+  const one = async id => (await withPhotos([check(await sb.from('reports').select(COLS).eq('id', id).single())]))[0];
 
   return {
     name: 'supabase',
@@ -99,29 +89,37 @@ Pith.backends.supabase = (() => {
 
     /* early : reçoit la liste sans les photos dès qu'elle arrive (connexion lente) */
     async listReports(early) {
-      const give = rows => { if (early) early(rows.map(model.fromRow).filter(Boolean)); return withPhotos(rows); };
-      const get = f => f(sb.from('reports').select(cols())).order('created_at', { ascending: false }).limit(1000);
-      if (ready) {                                                         // la voirie à part : beaucoup de signalements ne doivent pas chasser les bâtiments et les projets
-        const [a, b] = await Promise.all([get(q => q.eq('domain', 'voirie')), get(q => q.neq('domain', 'voirie'))]);
-        if (!missing(a.error)) return give([...check(a, 'Impossible de charger les signalements.'), ...check(b, 'Impossible de charger les signalements.')]);
-        ready = false;
+      if (ghost() || !cur.member) return [];
+      const rows = []; let n = 1000;
+      for (let from = 0; n === 1000 && from < 10000; from += 1000) {       // la base rend 1000 fiches au maximum à la fois
+        const part = check(await sb.from('reports').select(COLS).order('created_at', { ascending: false }).order('id').range(from, from + 999), 'Impossible de charger les fiches.'); rows.push(...part); n = part.length;
       }
-      return give(check(await get(q => q), 'Impossible de charger les signalements.'));
+      if (early) early(rows.map(model.fromRow).filter(Boolean)); return withPhotos(rows);
     },
-    ready() { return ready; },
 
     /* Critères et documents des fiches demandées : Map id → { details, docs }. La base ne renvoie que ce qu'on a le droit de voir. */
     async sheets(ids) {
       const out = new Map(ids.map(id => [id, { details: null, docs: [] }]));
-      if (!ready) return out;
       await Promise.all(chunks(ids.filter(utils.isUuid), 100).map(async part => {
-        const [d, f] = await Promise.all([sb.from('report_details').select('report_id,data').in('report_id', part), sb.from('report_documents').select('id,report_id,path,name,size,is_public').in('report_id', part).order('created_at')]);
+        const [d, v, f] = await Promise.all([sb.from('report_details').select('report_id,data').in('report_id', part), cur.sensitive ? sb.from('report_private').select('report_id,data').in('report_id', part) : { data: [] }, sb.from('report_documents').select('id,report_id,path,name,size,is_public').in('report_id', part).order('created_at')]);
         for (const x of check(d, 'Impossible de charger la fiche.')) if (out.has(x.report_id)) out.get(x.report_id).details = x.data;
+        for (const x of check(v, 'Impossible de charger la fiche.')) if (out.has(x.report_id)) { const o = out.get(x.report_id); o.details = { ...(o.details || {}), ...x.data }; }
         for (const x of check(f, 'Impossible de charger les documents.')) { const k = model.docRow(x); if (k && out.has(x.report_id)) out.get(x.report_id).docs.push(k); }
       }));
       return out;
     },
-    async saveDetails(id, data) { check(await sb.from('report_details').upsert({ report_id: id, data }, { onConflict: 'report_id' }), 'Critères non enregistrés.'); },
+    /* Les critères « p_… » (propriétaire, loyer, procédure…) vont dans une table à part, réservée aux personnes autorisées. */
+    async saveDetails(id, data) {
+      const open = {}, secret = {}; for (const k of Object.keys(data)) (k.startsWith('p_') ? secret : open)[k] = data[k];
+      check(await sb.from('report_details').upsert({ report_id: id, data: open }, { onConflict: 'report_id' }), 'Critères non enregistrés.');
+      if (cur.sensitive) check(await sb.from('report_private').upsert({ report_id: id, data: secret }, { onConflict: 'report_id' }), 'Infos sensibles non enregistrées.');
+    },
+
+    /* Commentaires d'une fiche, du plus ancien au plus récent */
+    async comments(id) { return check(await sb.from('report_comments').select('id,author,author_name,body,created_at').eq('report_id', id).order('created_at').limit(500), 'Impossible de charger les commentaires.').map(model.commentRow).filter(Boolean); },
+    async addComment(id, body) { check(await sb.from('report_comments').insert({ report_id: id, body }), 'Commentaire non envoyé.'); },
+    async removeComment(id) { const r = check(await sb.from('report_comments').delete().eq('id', id).select('id'), 'Impossible de supprimer.'); if (!r.length) throw new Error('Action non autorisée.'); },
+    async setName(name) { check(await sb.from('profiles').update({ display_name: name }).eq('id', cur.id), 'Nom non enregistré.'); cur = { ...cur, name }; },
     async addDoc(id, file, name, ext, mime, isPublic) {
       const path = `${cur.id}/${utils.uid()}.${ext}`, box = sb.storage.from('report-docs');
       const up = await box.upload(path, new Blob([file], { type: mime }), { contentType: mime, upsert: false });
@@ -140,13 +138,14 @@ Pith.backends.supabase = (() => {
       return r.data;
     },
     /* Fichiers dont la fiche a été supprimée : effacés quand un administrateur ouvre l'administration. */
-    async cleanDocs() { if (!ready) return; const r = await sb.rpc('doc_orphans'), ok = (r.data || []).filter(p => typeof p === 'string' && model.DOC_PATH.test(p)); if (ok.length) await sb.storage.from('report-docs').remove(ok).catch(() => {}); },
-    async listAccess() { return check(await sb.from('project_access').select('email,can_edit,created_at').order('created_at'), 'Liste des accès indisponible.'); },
-    async setAccess(email, canEdit) {                                        // l'adresse elle-même n'est jamais modifiable : on change les droits, ou on ajoute
-      const r = check(await sb.from('project_access').update({ can_edit: !!canEdit }).eq('email', email).select('email'), 'Invitation impossible.');
-      if (!r.length) check(await sb.from('project_access').insert({ email, can_edit: !!canEdit }), 'Invitation impossible.');
+    async cleanDocs() { const r = await sb.rpc('doc_orphans'), ok = (r.data || []).filter(p => typeof p === 'string' && model.DOC_PATH.test(p)); if (ok.length) await sb.storage.from('report-docs').remove(ok).catch(() => {}); },
+    /* Personnes invitées : { email, rights: { voirie: 0|1|2, … }, sensitive } */
+    async listAccess() { return check(await sb.from('members').select('email,rights,sensitive,created_at').order('created_at'), 'Liste des invités indisponible.'); },
+    async setAccess(email, rights, sensitive) {                               // l'adresse elle-même n'est jamais modifiable : on change les droits, ou on ajoute
+      const r = check(await sb.from('members').update({ rights, sensitive: !!sensitive }).eq('email', email).select('email'), 'Invitation impossible.');
+      if (!r.length) check(await sb.from('members').insert({ email, rights, sensitive: !!sensitive }), 'Invitation impossible.');
     },
-    async removeAccess(email) { check(await sb.from('project_access').delete().eq('email', email), 'Retrait impossible.'); },
+    async removeAccess(email) { check(await sb.from('members').delete().eq('email', email), 'Retrait impossible.'); },
     async myReportIds() { if (ghost()) return new Set(); const r = check(await sb.from('report_owners').select('report_id')); return new Set(r.map(x => x.report_id).filter(utils.isUuid)); },
     async myVotes() { if (ghost()) return new Map(); const r = check(await sb.from('report_votes').select('report_id,value')); return new Map(r.filter(x => utils.isUuid(x.report_id)).map(x => [x.report_id, x.value === -1 ? -1 : 1])); },
     async myFlags() { if (ghost()) return new Set(); const r = check(await sb.from('report_flags').select('report_id')); return new Set(r.map(x => x.report_id).filter(utils.isUuid)); },
@@ -159,9 +158,9 @@ Pith.backends.supabase = (() => {
       if (r.error) throw new Error(/exceeded|too large|size/i.test(r.error.message || '') ? 'Photo trop lourde.' : (/policy|row-level|security/i.test(r.error.message || '') ? 'Trop de photos envoyées, réessaie plus tard.' : 'Envoi de la photo impossible.'));
       return path;
     },
-    /* Rattache une photo à un signalement (4 maximum). Elle reste invisible du public jusqu'à validation par un admin. */
+    /* Rattache une photo à une fiche (4 maximum) : visible tout de suite par les personnes qui ont accès à l'onglet. */
     async addPhoto(id, path) {
-      check(await sb.from('report_photos').insert({ report_id: id, path }), 'Impossible d’ajouter la photo (4 maximum par signalement).');
+      check(await sb.from('report_photos').insert({ report_id: id, path }), 'Impossible d’ajouter la photo (4 maximum par fiche).');
       return one(id);
     },
     async removePhoto(reportId, photoId) {
@@ -171,34 +170,27 @@ Pith.backends.supabase = (() => {
       if (old && old.path) this.removePhotos([old.path]);
       return one(reportId);
     },
-    async adminPhotoDecision(reportId, photoId, approve) {
-      if (!utils.isUuid(photoId)) throw new Error('Photo invalide.');
-      if (approve) { check(await sb.from('report_photos').update({ approved: true }).eq('id', photoId), 'Validation impossible.'); return one(reportId); }
-      return this.removePhoto(reportId, photoId);
-    },
     async removePhotos(paths) {
       const ok = (paths || []).filter(p => typeof p === 'string' && model.PATH.test(p));
       if (ok.length) await sb.storage.from('report-photos').remove(ok).catch(() => {});   // au mieux : l'échec n'empêche rien
     },
     async createReport(d) {
       await ensureSession();
-      const r = await sb.from('reports').insert({ title: d.title, category: d.category, severity: d.severity, place: d.place, address: d.address ?? null, description: d.description, lat: d.lat, lng: d.lng, ...(ready ? { domain: d.domain, geom: d.geom } : {}) }).select(cols()).single();
-      let row = check(r, 'Impossible d’enregistrer.');
-      if (row.domain === 'prive' && cur.level < 2) row = { ...row, hidden: true };   // la base vient de le mettre en attente d'accord
+      const row = check(await sb.from('reports').insert({ domain: d.domain, title: d.title, category: d.category, severity: d.severity, place: d.place, address: d.address ?? null, description: d.description, lat: d.lat, lng: d.lng, geom: d.geom, icon: d.icon, points: d.points, sketch: d.sketch, project_id: d.project_id }).select(COLS).single(), 'Impossible d’enregistrer.');
       /* La réponse part avant que la base ait compté le vote de l'auteur : on relit la fiche pour avoir le bon nombre de pouces. */
       try { const full = await one(row.id); if (full && full.id === row.id) return full; } catch { /* on garde la première réponse */ }
-      return model.fromRow(String(row.domain || 'voirie').startsWith('projet') ? row : { ...row, up_count: Math.max(1, Number(row.up_count) || 0) });
+      return model.fromRow(row);
     },
     async updateReport(id, patch) {
-      const allowed = ['title', 'category', 'severity', 'place', 'address', 'description', 'lat', 'lng', 'status', 'hidden', ...(ready ? ['geom'] : [])];
+      const allowed = ['title', 'category', 'severity', 'place', 'address', 'description', 'lat', 'lng', 'status', 'hidden', 'geom', 'icon', 'points', 'sketch', 'project_id'];
       const p = {}; for (const k of allowed) if (k in patch) p[k] = patch[k];
-      const r = check(await sb.from('reports').update(p).eq('id', id).select(cols()), 'Impossible de modifier.');
+      const r = check(await sb.from('reports').update(p).eq('id', id).select(COLS), 'Impossible de modifier.');
       if (!r.length) throw new Error('Action non autorisée.');
       return (await withPhotos([r[0]]))[0];
     },
     async deleteReport(id) {
       const olds = ((await sb.from('report_photos').select('path').eq('report_id', id)).data || []).map(x => x.path);
-      const files = ready ? ((await sb.from('report_documents').select('path').eq('report_id', id)).data || []).map(x => x.path) : [];
+      const files = ((await sb.from('report_documents').select('path').eq('report_id', id)).data || []).map(x => x.path);
       const r = check(await sb.from('reports').delete().eq('id', id).select('id'), 'Impossible de supprimer.');
       if (!r.length) throw new Error('Action non autorisée.');
       this.removePhotos(olds); if (files.length) sb.storage.from('report-docs').remove(files).catch(() => {});
@@ -213,26 +205,22 @@ Pith.backends.supabase = (() => {
       await ensureSession();
       const r = await sb.from('report_flags').insert({ report_id: id, user_id: cur.id });
       if (r.error && r.error.code !== '23505') throw fail(r.error, 'Impossible de signaler.');
-      const g = await sb.from('reports').select(cols()).eq('id', id).maybeSingle();
+      const g = await sb.from('reports').select(COLS).eq('id', id).maybeSingle();
       return g.data ? (await withPhotos([g.data]))[0] : null;
     },
     async nearby(lat, lng, radius, domain) {
-      const r = check(ready ? await sb.rpc('nearby_in', { p_lat: lat, p_lng: lng, p_radius: radius, p_domain: domain }) : await sb.rpc('nearby_reports', { p_lat: lat, p_lng: lng, p_radius: radius }));
+      const r = check(await sb.rpc('nearby_in', { p_lat: lat, p_lng: lng, p_radius: radius, p_domain: domain }));
       return r.map(x => ({ id: x.id, domain, title: String(x.title).slice(0, 80), category: x.category, severity: Number(x.severity), place: String(x.place).slice(0, 80), up: Number(x.up_count) || 0, down: Number(x.down_count) || 0, distance: Number(x.distance_m) || 0 }))
         .filter(x => utils.isUuid(x.id) && Pith.domains[domain].cats[x.category] && Pith.severities[x.severity]);
     },
 
     async signUp({ email, password, displayName }) {
-      pendingSignup = { email, type: cur.anonymous && cur.id ? 'email_change' : 'signup' };
-      const meta = { display_name: displayName || '', accepted_terms: 'true', terms_version: config.TERMS_VERSION };
-      if (cur.anonymous && cur.id) {                                      // on garde la session : ses signalements suivent
-        check(await sb.auth.updateUser({ email, password, data: meta }, { emailRedirectTo: location.origin + location.pathname + '?confirmed=1' }), 'Création du compte impossible.');
-      } else {
-        const captchaToken = await Pith.captcha.token();
-        check(await sb.auth.signUp({ email, password, options: { data: meta, emailRedirectTo: location.origin + location.pathname + '?confirmed=1', ...(captchaToken ? { captchaToken } : {}) } }), 'Création du compte impossible.');
-      }
+      pendingSignup = { email, type: 'signup' };
+      const meta = { display_name: displayName || '', accepted_terms: 'true', terms_version: config.TERMS_VERSION }, captchaToken = await Pith.captcha.token();
+      check(await sb.auth.signUp({ email, password, options: { data: meta, emailRedirectTo: location.origin + location.pathname + '?confirmed=1', ...(captchaToken ? { captchaToken } : {}) } }), 'Création du compte impossible.');
       return { needsConfirmation: true, email };
     },
+    async refresh() { await refreshUser(); },
     async confirmSignup(code) {
       if (!pendingSignup) throw new Error('Recommence l’inscription.');
       if (!/^\d{6,10}$/.test(code)) throw new Error('Le code est composé de chiffres uniquement.');

@@ -31,12 +31,14 @@ Pith.model = (() => {
     if (!own(domains, input.domain)) return { error: 'Onglet inconnu.' };
     if (!own(domains[input.domain].cats, input.category)) return { error: 'Choisis un type.' };
     const sev = Number(input.severity);
-    if (!own(severities, sev)) return { error: input.domain === 'voirie' ? 'Indique la gravité.' : input.domain.startsWith('projet') ? 'Indique la priorité.' : 'Indique l’importance.' };
+    if (!own(severities, sev)) return { error: `Choisis : ${domains[input.domain].sevLabel.toLowerCase()}.` };
     const lat = Number(input.lat), lng = Number(input.lng);
     if (!isFinite(lat) || !isFinite(lng) || input.lat === '' || input.lat == null) return { error: 'Choisis un endroit sur la carte (ou utilise « Ma position »).' };
     if (!config.BOUNDS.contains([lat, lng])) return { error: 'Cet endroit est en dehors de Pithiviers.' };
     const g = input.geom ? geom(input.geom) : null; if (input.geom && !g) return { error: 'Le tracé sort de Pithiviers ou a trop de points : recommence-le.' };
-    return { data: { domain: input.domain, geom: g, title: t.value, category: input.category, severity: sev, place: p.value, address: a.value || null, description: d.value || null, lat, lng } };
+    const pts = input.points && input.points.length ? points(input.points) : null; if (input.points && input.points.length && !pts) return { error: 'Un des repères est en dehors de Pithiviers, ou il y en a plus de 30.' };
+    const sk = input.sketch && input.sketch.length ? sketch(input.sketch) : null; if (input.sketch && input.sketch.length && !sk) return { error: 'L’esquisse sort de Pithiviers ou contient trop de dessins.' };
+    return { data: { domain: input.domain, icon: own(Pith.icons, input.icon) ? input.icon : null, points: pts, sketch: sk, project_id: utils.isUuid(input.project) ? input.project : null, geom: g, title: t.value, category: input.category, severity: sev, place: p.value, address: a.value || null, description: d.value || null, lat, lng } };
   }
 
   /* Ligne ou zone dessinée : { type: 'line' | 'area', pts: [[lat, lng], …] }, 100 points maximum. Renvoie une copie propre, ou null. */
@@ -59,11 +61,31 @@ Pith.model = (() => {
     return g.pts.every(okPt) ? { type: g.type, pts: g.pts.map(trim) } : null;
   }
 
+  /* Repères en plus du principal : [{ p: [lat, lng], i: 'pelle' }], 30 maximum */
+  function points(a) {
+    if (!Array.isArray(a) || !a.length || a.length > 30) return null;
+    const out = []; for (const x of a) { if (!x || !okPt(x.p)) return null; out.push({ p: trim(x.p), ...(own(Pith.icons, x.i) ? { i: x.i } : {}) }); }
+    return out;
+  }
+  /* Esquisse : crayon, lignes, flèches, zones et textes. 80 dessins et 4000 points au maximum. */
+  const SK = { pen: 2, line: 2, arrow: 2, area: 3, text: 1 };
+  function sketch(a) {
+    if (!Array.isArray(a) || !a.length || a.length > 80) return null; let n = 0; const out = [];
+    for (const x of a) {
+      if (!x || !own(SK, x.t) || typeof x.c !== 'string' || !/^#[0-9a-f]{6}$/.test(x.c) || !(x.w >= 1 && x.w <= 20) || !Array.isArray(x.pts) || x.pts.length < SK[x.t] || x.pts.length > (x.t === 'text' ? 1 : 500) || (n += x.pts.length) > 4000 || !x.pts.every(okPt)) return null;
+      const o = { t: x.t, c: x.c, w: x.w, pts: x.pts.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]) };
+      if (x.t === 'text') { const s = String(x.s || '').trim(); if (!s || s.length > 80 || /[<>\n\t]/.test(s) || BAD.test(s)) return null; o.s = s; } else if (x.d === true) o.d = true;
+      out.push(o);
+    }
+    return out;
+  }
+
   /* Critères d'une fiche : seules les cases prévues dans config.js sont gardées, chacune avec son format. */
   const fieldsOf = domain => (criteria[domain] || []).flatMap(g => g.fields);
   function details(domain, raw, strict) {
     const out = {}; if (!raw || typeof raw !== 'object') return strict ? { data: out } : out;
     for (const f of fieldsOf(domain)) {
+      if (f.type === 'multi') { const l = own(raw, f.k) && Array.isArray(raw[f.k]) ? f.options.filter(o => raw[f.k].includes(o)) : []; if (l.length) out[f.k] = l; continue; }
       const v = own(raw, f.k) ? String(raw[f.k] ?? '').normalize('NFC').replace(/\r\n?/g, '\n').trim() : ''; if (!v) continue;
       const max = f.max || (f.type === 'area' ? 900 : 140);
       let err = '';
@@ -83,6 +105,7 @@ Pith.model = (() => {
   const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
   /* Valeur telle qu'on la lit : « 1 250 m² », « 12/03/2027 »… */
   function show(f, v) {
+    if (f.type === 'multi') return v.join(', ');
     if (f.type === 'm2') return nf.format(v) + ' m²';
     if (f.type === 'eur') return nf.format(v) + ' €';
     if (f.type === 'date') return v.split('-').reverse().join('/');
@@ -119,7 +142,7 @@ Pith.model = (() => {
     const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
     const num = v => Number.isFinite(Number(v)) ? Number(v) : 0;
     const o = {
-      id: r.id, domain: own(domains, r.domain) ? r.domain : 'voirie', geom: geom(r.geom), title: str(r.title, 80), category: r.category, severity: Number(r.severity),
+      id: r.id, domain: own(domains, r.domain) ? r.domain : 'voirie', geom: geom(r.geom), icon: own(Pith.icons, r.icon) ? r.icon : null, points: points(r.points) || [], sketch: sketch(r.sketch) || [], project: utils.isUuid(r.project_id) ? r.project_id : null, title: str(r.title, 80), category: r.category, severity: Number(r.severity),
       place: str(r.place, 80), address: str(r.address, 160), description: r.description ? str(r.description, 500) : '',
       lat: Number(r.lat), lng: Number(r.lng),
       up: Math.max(0, num(r.up_count ?? r.up)), down: Math.max(0, num(r.down_count ?? r.down)),
@@ -143,5 +166,13 @@ Pith.model = (() => {
     return { level, label: ['', 'À confirmer', 'Confirmé', 'Très fiable'][level] };
   }
 
-  return { validate, fromRow, confidence, text, PATH, geom, details, fieldsOf, show, docRow, DOC_PATH };
+  /* Commentaire : texte simple, 1000 caractères maximum */
+  const commentRow = c => c && utils.isUuid(c.id) && typeof c.body === 'string' ? { id: c.id, author: utils.isUuid(c.author) ? c.author : '', name: String(c.author_name || '').slice(0, 80) || 'Membre', body: c.body.slice(0, 1000), at: String(c.created_at || '') } : null;
+  function comment(raw) {
+    const v = String(raw || '').normalize('NFC').replace(/\r\n?/g, '\n').trim();
+    if (!v) return { error: 'Écris d’abord ton commentaire.' }; if (v.length > 1000) return { error: '1000 caractères au maximum.' };
+    return /[<>]/.test(v) || BAD.test(v) ? { error: 'Les caractères < et > ne sont pas autorisés.' } : { value: v };
+  }
+
+  return { points, sketch, comment, commentRow, validate, fromRow, confidence, text, PATH, geom, details, fieldsOf, show, docRow, DOC_PATH };
 })();

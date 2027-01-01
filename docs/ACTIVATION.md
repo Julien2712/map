@@ -2,7 +2,7 @@
 
 ## A. Réglages Supabase pour les codes par e-mail (changer de mot de passe / d'e-mail)
 Dans le tableau de bord Supabase :
-1. **Authentication > Emails > Templates > Magic link** : objet `Ton code de vérification · Pithiviers Signalements`, corps = contenu de `supabase/emails/code.html`.
+1. **Authentication > Emails > Templates > Magic link** : objet `Ton code de vérification · Pithiviers d'un coup d'œil`, corps = contenu de `supabase/emails/code.html`.
 2. **Change email address** : recolle `supabase/emails/change-email.html` (il affiche maintenant le code en plus du bouton).
 3. **Authentication > Sign In / Providers > Email** : « Confirm email » activé, **« Secure email change » désactivé**.
 4. Réglage du code : dans Sign In / Providers > Email, mets **Email OTP expiration = 1800** (30 minutes) et **Email OTP length = 6**.
@@ -10,7 +10,7 @@ Dans le tableau de bord Supabase :
 
 ## B. Cloudflare Turnstile (anti-robot gratuit)
 1. Crée un compte sur <https://dash.cloudflare.com>, puis menu **Turnstile > Add widget**.
-2. Nom : « Pithiviers Signalements ». Domaines : `julien2712.github.io` (adresse actuelle), `localhost` pour tester, et plus tard ton vrai domaine. Mode : **Managed**.
+2. Nom : « Pithiviers d'un coup d'œil ». Domaines : `julien2712.github.io` (adresse actuelle), `localhost` pour tester, et plus tard ton vrai domaine. Mode : **Managed**.
 3. Cloudflare te donne deux clés :
    - la **clé de site** (Site key) : publique, elle va dans `assets/js/config.js` à la ligne `TURNSTILE_SITEKEY: '…'` ;
    - la **clé secrète** (Secret key) : **à ne jamais mettre dans le code ni dans un message**, elle va seulement dans Supabase (étape 4).

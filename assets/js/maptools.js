@@ -123,7 +123,7 @@ Pith.mapTools = map => {
   /* Au-delà de 19, il n'existe pas d'image plus précise : celles de 19 sont agrandies (aucune requête en plus). */
   const lay = {}; for (const k in SRC) lay[k] = L.tileLayer(SRC[k].url, { maxNativeZoom: 19, maxZoom: MAXZ, ...SRC[k].opt });
   let st; try { st = JSON.parse(utils.safeGet(localStorage, KEY) || '{}') || {}; } catch { st = {}; }
-  st = { base: st.base === 'photo' ? 'photo' : 'plan', cadastre: st.cadastre === true, plu: st.plu === true };
+  st = { base: st.base === 'photo' ? 'photo' : 'plan', cadastre: st.cadastre === true, plu: st.plu === true, shapes: st.shapes === true };
 
   /* ----- Barre d'outils ----- */
   const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -137,6 +137,7 @@ Pith.mapTools = map => {
   box.innerHTML = `<div class="mt-pop" id="layerPop" role="group" aria-label="Fond de carte" hidden>
       <b>Fond de carte</b>
       <div class="mt-seg"><button type="button" data-base="plan">Plan</button><button type="button" data-base="photo">Photo aérienne</button></div>
+      <label class="mt-check"><input type="checkbox" id="shapeToggle"> <span>Tous les tracés<small>Sinon, une zone ou un dessin s’affiche quand on touche son repère</small></span></label>
       <label class="mt-check"><input type="checkbox" id="cadToggle"> <span>Cadastre<small>Limites et numéros des parcelles</small></span></label>
       <p class="hint" id="cadHint" hidden>Zoome encore un peu pour voir les parcelles.</p>
       <p class="hint" id="cadTip" hidden>Touche une parcelle pour voir son numéro et sa surface.</p>
@@ -151,7 +152,7 @@ Pith.mapTools = map => {
     st.cadastre ? map.addLayer(lay.cadastre) : map.removeLayer(lay.cadastre);
     map.getContainer().classList.toggle('on-photo', st.base === 'photo');
     box.querySelectorAll('[data-base]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.base === st.base)));
-    q('#cadToggle').checked = st.cadastre; tool('layers').classList.toggle('on', st.cadastre || st.plu || st.base !== 'plan'); hints(); paintPlu();
+    q('#shapeToggle').checked = st.shapes; q('#cadToggle').checked = st.cadastre; tool('layers').classList.toggle('on', st.cadastre || st.plu || st.shapes || st.base !== 'plan'); hints(); paintPlu();
   }
   function hints() { const z = map.getZoom(); q('#cadHint').hidden = !st.cadastre || z >= 15; q('#cadTip').hidden = !st.cadastre || z < 15; tool('in').disabled = z >= MAXZ; tool('out').disabled = z <= map.getMinZoom(); }
   const keep = () => { utils.safeSet(localStorage, KEY, JSON.stringify(st)); paintLayers(); };
@@ -203,6 +204,7 @@ Pith.mapTools = map => {
     start(k, { measure: true });
   });
   q('#cadToggle').addEventListener('change', ev => { st.cadastre = ev.target.checked; keep(); if (st.cadastre && map.getZoom() < 15) toast('Zoome encore un peu pour voir les parcelles.', 'info'); });
+  q('#shapeToggle').addEventListener('change', ev => { st.shapes = ev.target.checked; keep(); document.dispatchEvent(new CustomEvent('pith:shapes')); });
   q('#pluToggle').addEventListener('change', ev => { st.plu = ev.target.checked; keep(); });
   map.on('zoomend', hints); map.on('mousedown', () => pop(false));
 
@@ -337,10 +339,10 @@ Pith.mapTools = map => {
 
   /* ----- Image de la carte pour les PDF : mêmes fonds qu'à l'écran, avec le tracé ou le repère. null si les images ne viennent pas. ----- */
   async function snapshot(r, color, W = 1000, H = 520) {
-    const g = r.geom, pts = g ? geo.points(g) : [[r.lat, r.lng]];
+    const g = r.geom, extra = r.points.map(p => p.p), pins = [[r.lat, r.lng], ...extra], many = !!g || extra.length > 0 || r.sketch.length > 0, pts = [...(g ? geo.points(g) : []), ...pins, ...Pith.sketch.points(r.sketch)];
     let z = 18; const px = (p, zz) => map.project(p, zz);
-    if (g) for (z = 19; z > 12; z--) { const a = pts.map(p => px(p, z)), w = Math.max(...a.map(p => p.x)) - Math.min(...a.map(p => p.x)), h = Math.max(...a.map(p => p.y)) - Math.min(...a.map(p => p.y)); if (w < W * .7 && h < H * .7) break; }
-    const all = pts.map(p => px(p, z)), cx = g ? (Math.max(...all.map(p => p.x)) + Math.min(...all.map(p => p.x))) / 2 : all[0].x, cy = g ? (Math.max(...all.map(p => p.y)) + Math.min(...all.map(p => p.y))) / 2 : all[0].y;
+    if (many) for (z = 19; z > 12; z--) { const a = pts.map(p => px(p, z)), w = Math.max(...a.map(p => p.x)) - Math.min(...a.map(p => p.x)), h = Math.max(...a.map(p => p.y)) - Math.min(...a.map(p => p.y)); if (w < W * .7 && h < H * .7) break; }
+    const all = pts.map(p => px(p, z)), cx = many ? (Math.max(...all.map(p => p.x)) + Math.min(...all.map(p => p.x))) / 2 : all[0].x, cy = many ? (Math.max(...all.map(p => p.y)) + Math.min(...all.map(p => p.y))) / 2 : all[0].y;
     const ox = cx - W / 2, oy = cy - H / 2, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.fillStyle = '#e4e8d8'; x.fillRect(0, 0, W, H);
     let got = 0;
     for (const k of st.cadastre ? [st.base, 'cadastre'] : [st.base]) {
@@ -353,7 +355,7 @@ Pith.mapTools = map => {
       for (const t of await Promise.all(jobs)) if (t) { x.drawImage(t[0], Math.round(t[1]), Math.round(t[2])); got++; }
     }
     if (!got) return null;
-    x.lineJoin = x.lineCap = 'round'; const P2 = all.map(p => [p.x - ox, p.y - oy]), path = l => { l.forEach((p, i) => { const q2 = px(p, z); i ? x.lineTo(q2.x - ox, q2.y - oy) : x.moveTo(q2.x - ox, q2.y - oy); }); };
+    x.lineJoin = x.lineCap = 'round'; const P2 = pins.map(p => px(p, z)).map(p => [p.x - ox, p.y - oy]), path = l => { l.forEach((p, i) => { const q2 = px(p, z); i ? x.lineTo(q2.x - ox, q2.y - oy) : x.moveTo(q2.x - ox, q2.y - oy); }); };
     if (st.plu && pluData) {                                              // zones du PLU, si elles sont affichées à l'écran
       const face = f => { for (const p of f.polys) { x.beginPath(); p.forEach(h => { path(h); x.closePath(); }); x.globalAlpha = .18; x.fillStyle = f.color; x.fill('evenodd'); x.globalAlpha = 1; x.strokeStyle = f.color; x.lineWidth = 2; x.stroke(); } };
       pluData.zones.forEach(face); x.setLineDash([7, 5]); pluData.rules.forEach(face); x.setLineDash([]);
@@ -361,9 +363,15 @@ Pith.mapTools = map => {
       pluData.zones.forEach(f => f.polys.forEach(p => { const c2 = px(geo.center({ type: 'area', pts: p[0].slice(0, -1) }), z), b1 = p[0].map(k => px(k, z)), w2 = Math.max(...b1.map(k => k.x)) - Math.min(...b1.map(k => k.x)); if (w2 < 60) return; x.strokeStyle = '#fff'; x.lineWidth = 5; x.strokeText(f.name, c2.x - ox, c2.y - oy); x.fillStyle = f.color; x.fillText(f.name, c2.x - ox, c2.y - oy); }));
     }
     if (g) { x.beginPath(); geo.parts(g).forEach(l => { path(l); if (g.type !== 'line') x.closePath(); }); if (g.type !== 'line') { x.globalAlpha = .25; x.fillStyle = color; x.fill(); x.globalAlpha = 1; } x.strokeStyle = '#fff'; x.lineWidth = 9; x.stroke(); x.strokeStyle = color; x.lineWidth = 5; x.stroke(); }
-    else { const [a, b] = P2[0]; x.beginPath(); x.arc(a, b, 13, 0, 7); x.fillStyle = '#fff'; x.fill(); x.beginPath(); x.arc(a, b, 9, 0, 7); x.fillStyle = color; x.fill(); }
+    for (const k of r.sketch) {                                            // esquisse
+      const q2 = k.pts.map(p => { const a = px(p, z); return [a.x - ox, a.y - oy]; }); x.strokeStyle = x.fillStyle = k.c; x.lineWidth = k.w;
+      if (k.t === 'text') { x.font = `700 ${Pith.sketch.px(k.w)}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.strokeStyle = k.c === '#ffffff' ? '#20262b' : '#fff'; x.lineWidth = 4; x.strokeText(k.s, ...q2[0]); x.fillText(k.s, ...q2[0]); continue; }
+      x.setLineDash(k.d ? [k.w * 2.2, k.w * 2] : []); x.beginPath(); q2.forEach((p, i) => i ? x.lineTo(...p) : x.moveTo(...p)); if (k.t === 'area') { x.closePath(); x.globalAlpha = .18; x.fill(); x.globalAlpha = 1; } x.stroke(); x.setLineDash([]);
+      if (k.t === 'arrow') { const b = q2[q2.length - 1], a = [...q2].reverse().find(p => Math.hypot(p[0] - b[0], p[1] - b[1]) > 3); if (a) { const t = Math.atan2(b[1] - a[1], b[0] - a[0]), l = 9 + k.w * 2.2; x.beginPath(); [t + 2.62, t - 2.62].forEach((v, i) => { const e = [b[0] + l * Math.cos(v), b[1] + l * Math.sin(v)]; i ? (x.lineTo(...b), x.lineTo(...e)) : x.moveTo(...e); }); x.stroke(); } }
+    }
+    (g && !extra.length ? [] : P2).forEach(([a, b]) => { x.beginPath(); x.arc(a, b, 13, 0, 7); x.fillStyle = '#fff'; x.fill(); x.beginPath(); x.arc(a, b, 9, 0, 7); x.fillStyle = color; x.fill(); });
     try { return { data: c.toDataURL('image/jpeg', .85), w: W, h: H, credit: (st.base === 'plan' ? '© OpenStreetMap' : '© IGN') + (st.cadastre ? ', cadastre DGFiP' : '') + (st.plu && pluData ? ', PLU Géoportail de l’urbanisme' : '') }; } catch { return null; }
   }
   paintLayers();
-  return { busy: () => !!job, start, stop, cancel, info: () => cadOn() || (st.plu && !!pluData), showPlace, parcelOff, snapshot };
+  return { busy: () => !!job || document.body.classList.contains('sketching'), allShapes: () => st.shapes, start, stop, cancel, info: () => cadOn() || (st.plu && !!pluData), showPlace, parcelOff, snapshot };
 };

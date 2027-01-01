@@ -2,28 +2,39 @@
 /* Interface : carte, liste, fiche, votes, doublons, comptes et administration.
    Règle d'or : tout texte venant d'un utilisateur passe par esc() avant d'entrer dans le HTML. */
 (() => {
-  const { config, domains, tabs, criteria, severities, sevOf, catOf, tone, geo, docs, output, utils, model, api } = Pith;
+  const { config, domains, tabs, criteria, severities, sevOf, catOf, tone, tabOf, iconOf, icons, PROJECTS, geo, docs, output, utils, model, api } = Pith;
   const { $, esc, toast, isUuid, ago } = utils;
 
-  let reports = [], myIds = new Set(), myVotes = new Map(), myFlags = new Set(), user = { id: '', anonymous: true, email: null, role: null, level: 0 };
-  let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, pickedAddress = null, geoKey = '', autoPlace = '', openedAt = 0, editingId = null, pending = null, busy = false;
+  let reports = [], myIds = new Set(), myVotes = new Map(), myFlags = new Set(), user = { id: '', anonymous: true, email: null, role: null, member: false, sensitive: false, rights: {} };
+  let selectedId = null, picking = false, pickedLatLng = null, pickMarker = null, pickedAddress = null, geoKey = '', autoPlace = '', editingId = null, pending = null, busy = false;
   const MAX_PHOTOS = 4;
   let newPhotos = [], keptPhotos = [], photoBusy = false;          // photos à envoyer / déjà en ligne (modification)
-  const filter = { cats: new Set(), sev: null, mine: false, q: '', sort: 'prio' };
+  const filter = { tabs: new Set(), cats: new Set(), sev: null, mine: false, q: '', sort: 'prio', date: '', from: '', to: '' };   // tabs et date : sur l'accueil seulement
   /* Administration : section ouverte, filtres de « Fiches », nombre de lignes affichées par liste, fiche dépliée, position au retour */
-  const ADM_STEP = { photos: 12, wait: 10, flag: 10, all: 30, users: 20 };
+  const ADM_STEP = { flag: 10, all: 30, users: 20, access: 30 };
   let admSec = 'todo', admSort = 'recent', admQ = '', admState = '', admUserQ = '', admMax = { ...ADM_STEP }, admOpen = '', admBack = null, admUsers = [];
   const isAdmin = () => user.role === 'admin';
-  let tab = 'voirie', sub = '';                                          // onglet affiché ; dans « Projets » : municipaux, privés, ou les deux ('')
+  let tab = 'accueil', sub = '';                                         // onglet affiché ; dans « Projets » : un type de projet, ou tous ('')
   let pickedGeom = null, drawing = false, shaping = null, formDomain = 'voirie';
-  const sheets = new Map();                                              // critères et documents des fiches déjà ouvertes
-  const team = d => !!domains[d].team;                                   // onglet réservé aux personnes invitées
-  const isTeamUser = () => user.level === 2;                             // peut remplir les critères et gérer les documents (vérifié par la base)
-  const canEdit = r => team(r.domain) ? isTeamUser() : myIds.has(r.id) || isAdmin();
+  let picks = [], pickedIcon = null, pickedSketch = [], picking2 = null;  // formulaire : repères en plus, icône choisie, esquisse, sauvegarde pendant l'ajout de repères
+  const sheets = new Map();                                              // critères, documents et commentaires des fiches déjà ouvertes
+  const drafts = new Map();                                              // commentaires commencés mais pas envoyés
+  /* Droits (vérifiés aussi par la base) : 0 rien, 1 lecture, 2 modification */
+  const lvl = d => isAdmin() ? 2 : Number(user.rights[domains[d].right]) || 0;
+  const tabLvl = t => t === 'accueil' ? 1 : lvl(tabs[t].domains[0]);
+  const canEdit = r => lvl(r.domain) === 2;
+  const canDelete = r => isAdmin() || (canEdit(r) && myIds.has(r.id));
+  const isProj = d => PROJECTS.includes(d), votes = d => !!domains[d].votes;
   const curDomain = () => tab === 'projets' ? sub || 'projet_muni' : tab;
+  /* L'accueil n'est pas une rubrique : il montre les fiches de tous les onglets */
+  const HOME = { one: 'fiche', many: 'fiches', add: 'Ajouter une fiche', sevLabel: 'Urgence', done: 'Réglé', cats: {} };
+  const dom = () => tab === 'accueil' ? HOME : domains[curDomain()];
   const inTab = r => tabs[tab].domains.includes(r.domain) && (tab !== 'projets' || !sub || r.domain === sub);
-  const catClass = r => 'cat-' + tone(r.domain, r.category);
+  const toneOf = r => tab === 'accueil' ? tabs[tabOf(r.domain)].tone : tone(r.domain, r.category);   // sur l'accueil, la couleur dit l'onglet
+  const catClass = r => 'cat-' + toneOf(r);
+  const kind = r => (tab === 'accueil' || isProj(r.domain) ? domains[r.domain].long + ' · ' : '') + catOf(r).label;
   const plural = (n, w) => `${n} ${w}${n > 1 && !/[sx]$/.test(w) ? 's' : ''}`;
+  const nb = (n, d) => `${n} ${n > 1 ? d.many : d.one}`;
 
   /* ========= Icônes (SVG simples) ========= */
   const svg = (d, extra = '') => `<svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}${extra}</svg>`;
@@ -33,9 +44,11 @@
     pin: svg('<path d="M10 17.500s-5.500-5-5.500-9a5.500 5.500 0 0111 0c0 4-5.500 9-5.500 9z"/><circle cx="10" cy="8.500" r="2"/>'),
     shape: svg('<path d="M4 6.500l7-2.500 5.500 5L13 16H5z"/>'),
     file: svg('<path d="M5 2.500h6.500L16 7v9.500a1 1 0 01-1 1H5a1 1 0 01-1-1v-13a1 1 0 011-1z"/><path d="M11.500 2.500V7H16"/>'),
+    link: svg('<path d="M8.500 11.500a3 3 0 004.500.300l2.500-2.500a3 3 0 00-4.300-4.300l-1.200 1.200M11.500 8.500a3 3 0 00-4.500-.300l-2.500 2.500a3 3 0 004.300 4.300l1.200-1.200"/>'),
     up: svg(thumb),
     down: svg(`<g transform="rotate(180 10 10)">${thumb}</g>`)
   };
+  const glyph = k => icons[k] && icons[k].d ? svg(icons[k].d) : ico.pin;
 
   /* ========= Carte ========= */
   const map = L.map('map', {
@@ -44,14 +57,22 @@
   });
   L.control.attribution({ prefix: false, position: 'bottomright' }).addTo(map);
   const tools = Pith.mapTools(map);                                      // fonds de carte, cadastre, zoom, mesures, dessin
+  const sketcher = Pith.sketcher(map);                                   // esquisses à main levée
   const layer = L.layerGroup().addTo(map);
   const meLayer = L.layerGroup().addTo(map);
 
-  const pinIcon = (r, active) => L.divIcon({
-    className: `pin ${catClass(r)}` + (active ? ' active' : '') + (r.status === 'resolved' ? ' resolved' : ''),
-    html: `<span class="${catClass(r)}"></span>` + (r.severity === 3 && r.status === 'open' ? '<i class="pulse"></i>' : ''),
-    iconSize: [30, 30], iconAnchor: [15, 28]
-  });
+  /* Repère : la goutte classique, ou une pastille avec le dessin choisi */
+  const pinIcon = (r, active, k) => {
+    const drop = k === 'goutte', c = catClass(r);
+    return L.divIcon({
+      className: `pin ${c}${drop ? '' : ' badge'}${active ? ' active' : ''}${r.status === 'resolved' ? ' resolved' : ''}`,
+      html: `<span class="${c}">${drop ? '' : svg(icons[k].d)}</span>` + (r.severity === 3 && r.status === 'open' && !domains[r.domain].noStatus ? '<i class="pulse"></i>' : ''),
+      iconSize: drop ? [30, 30] : [34, 40], iconAnchor: drop ? [15, 28] : [17, 39]
+    });
+  };
+  /* Tous les repères d'une fiche : le principal, puis les autres */
+  const spots = r => [{ at: [r.lat, r.lng], i: iconOf(r) }, ...r.points.map(p => ({ at: p.p, i: p.i || iconOf(r) }))];
+  const extent = r => [...spots(r).map(x => x.at), ...(r.geom ? geo.points(r.geom) : []), ...Pith.sketch.points(r.sketch)];
 
   /* ========= Données affichées ========= */
   const byPriority = (a, b) => (b.severity - a.severity) || ((b.up - b.down) - (a.up - a.down)) || b.createdAt.localeCompare(a.createdAt);
@@ -73,13 +94,13 @@
     votes: (a, b) => ((b.up + b.down) - (a.up + a.down)) || byPriority(a, b),
     sev: (a, b) => (b.severity - a.severity) || newest(a, b),
     sevlow: (a, b) => (a.severity - b.severity) || newest(a, b),
-    photo: (a, b) => (b.photos.some(p => p.approved) - a.photos.some(p => p.approved)) || byPriority(a, b),
+    photo: (a, b) => ((b.photos.length > 0) - (a.photos.length > 0)) || byPriority(a, b),
     place: (a, b) => a.place.localeCompare(b.place, 'fr', { sensitivity: 'base' }) || newest(a, b)
   };
-  /* Les projets n'ont pas d'avis, et « dangereux » ne se dit que pour la voirie */
+  /* Seuls la voirie et les bâtiments ont des avis, et « dangereux » ne se dit que pour la voirie */
   const sortLabels = () => {
-    const l = { ...SORT_LABELS }; if (tab !== 'voirie') { l.sev = 'Plus importants'; l.sevlow = 'Moins importants'; }
-    if (tab === 'projets') { delete l.confirmed; delete l.unconfirmed; delete l.votes; } return l;
+    const l = { ...SORT_LABELS }; if (tab === 'accueil') { l.sev = 'Plus urgents'; l.sevlow = 'Moins urgents'; } else if (tab !== 'voirie') { l.sev = 'Plus importants'; l.sevlow = 'Moins importants'; }
+    if (!tabs[tab].domains.every(votes)) { delete l.confirmed; delete l.unconfirmed; delete l.votes; } return l;
   };
   function paintSorts() {
     const l = sortLabels(); if (!l[filter.sort]) filter.sort = 'prio'; if (!l[admSort]) admSort = 'recent';
@@ -89,40 +110,53 @@
 
   /* Recherche sans tenir compte des accents ni des majuscules */
   const plain = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const matches = (r, q) => plain([r.title, r.place, r.address, catOf(r).label, r.description, r.geom && r.geom.type === 'parcels' ? geo.info(r.geom).refs : ''].join(' ')).includes(q);
-  const canSee = r => team(r.domain) || !r.hidden || isAdmin() || myIds.has(r.id);           // masqué : seulement son auteur et les admins
+  const matches = (r, q) => plain([r.title, r.place, r.address, catOf(r).label, domains[r.domain].long, r.description, r.geom && r.geom.type === 'parcels' ? geo.info(r.geom).refs : ''].join(' ')).includes(q);
+  const canSee = r => lvl(r.domain) >= 1 && (!r.hidden || isAdmin() || myIds.has(r.id));      // masqué : seulement son auteur et les admins
+  /* Affichée d'office : tout sauf les fiches masquées et, en voirie, les signalements réparés */
+  const shownRule = r => !r.hidden && (r.domain !== 'voirie' || r.status !== 'resolved');
+  function inPeriod(r) {
+    if (!filter.date) return true; const t = new Date(r.createdAt).getTime();
+    if (filter.date !== 'x') return Date.now() - t < Number(filter.date) * 864e5;
+    return (!filter.from || t >= new Date(filter.from + 'T00:00:00').getTime()) && (!filter.to || t <= new Date(filter.to + 'T23:59:59').getTime());
+  }
   function visible(ignoreSeverity = false) {
-    const q = plain(filter.q);
+    const q = plain(filter.q), home = tab === 'accueil';
     return reports
       .filter(inTab)
-      .filter(r => team(r.domain) || (r.domain !== 'voirie' && !r.hidden) || (filter.mine && myIds.has(r.id)) || (!r.hidden && r.status !== 'resolved'))   // « Mes signalements » montre aussi les miens réparés ou masqués
-      .filter(r => !filter.cats.size || filter.cats.has(r.category))
+      .filter(r => shownRule(r) || (filter.mine && myIds.has(r.id)))       // « Mes fiches » montre aussi les miennes réparées ou masquées
+      .filter(r => !home || ((!filter.tabs.size || filter.tabs.has(tabOf(r.domain))) && inPeriod(r)))
+      .filter(r => !filter.cats.size || filter.cats.has(catKey(r)))
       .filter(r => !filter.mine || myIds.has(r.id))
       .filter(r => !q || matches(r, q))
       .filter(r => ignoreSeverity || !filter.sev || r.severity === filter.sev)
       .sort(SORTS[filter.sort] || byPriority);
   }
+  /* Sur l'accueil, les projets se filtrent par type de projet (municipal, CCDP…) ; ailleurs, par type de la rubrique */
+  const catKey = r => tab === 'accueil' && isProj(r.domain) ? r.domain : r.category;
 
   /* ========= Rendu ========= */
+  const chip = (attr, k, label, c, on) => `<button type="button" class="chip cat-${c}" ${attr}="${k}" aria-pressed="${on}"><i></i>${esc(label)}</button>`;
   function renderChips() {
-    $('#chips').innerHTML = Object.entries(domains[curDomain()].cats).map(([k, c]) =>
-      `<button type="button" class="chip cat-${tone(curDomain(), k)}" data-cat="${k}" aria-pressed="${filter.cats.has(k)}"><i></i>${esc(c.label)}</button>`).join('')
-;
-    $('#mineSlot').innerHTML = `<button type="button" class="chip tog" data-tog="mine" aria-pressed="${filter.mine}">Mes signalements</button>`;
-    $('#btnReset').hidden = !(filter.cats.size || filter.sev || filter.mine || filter.q);
+    const home = tab === 'accueil', one = home && filter.tabs.size === 1 ? [...filter.tabs][0] : '';
+    $('#chips').innerHTML = home ? myTabs().filter(k => k !== 'accueil').map(k => chip('data-ftab', k, tabs[k].short || tabs[k].label, tabs[k].tone, filter.tabs.has(k))).join('')
+      : Object.entries(dom().cats).map(([k, c]) => chip('data-cat', k, c.label, tone(curDomain(), k), filter.cats.has(k))).join('');
+    $('#subChips').hidden = !one;                                          // accueil : un seul onglet choisi, on propose aussi ses types
+    $('#subChips').innerHTML = !one ? '' : one === 'projets' ? PROJECTS.map(k => chip('data-cat', k, domains[k].label, tabs.projets.tone, filter.cats.has(k))).join('') : Object.entries(domains[one].cats).map(([k, c]) => chip('data-cat', k, c.label, tabs[one].tone, filter.cats.has(k))).join('');
+    $('#mineSlot').innerHTML = `<button type="button" class="chip tog" data-tog="mine" aria-pressed="${filter.mine}">${tab === 'voirie' ? 'Mes signalements' : 'Mes fiches'}</button>`;
+    $('#dateRow').hidden = !home; $('#period').hidden = !home || filter.date !== 'x'; $('#fltDate').value = filter.date;
+    $('#btnReset').hidden = !filtered();
   }
   function renderStrip() {
-    const base = visible(true);
+    const base = visible(true), d = dom();
     $('#strip').innerHTML = Object.keys(severities).map(k => {
-      const s = sevOf(curDomain(), k), n = base.filter(r => r.severity === Number(k)).length;
-      return `<button type="button" class="day" data-sev="${k}" aria-pressed="${filter.sev === Number(k)}" aria-label="${esc(s.label)} : ${plural(n, domains[curDomain()].one)}">
+      const s = sevOf(tab === 'accueil' ? '' : curDomain(), k), n = base.filter(r => r.severity === Number(k)).length;
+      return `<button type="button" class="day" data-sev="${k}" aria-pressed="${filter.sev === Number(k)}" aria-label="${esc(s.label)} : ${nb(n, d)}">
         <span>${esc(s.label)}</span><b>${n}</b><i class="dots">${'<u class="sev"></u>'.repeat(Number(k))}</i></button>`;
     }).join('');
   }
 
   const purgeIn = r => { const t = r.resolvedAt ? new Date(r.resolvedAt).getTime() : NaN; return isNaN(t) ? 24 : Math.max(1, Math.ceil((t + 864e5 - Date.now()) / 36e5)); };
-  const waiting = r => r.hidden && r.domain === 'prive' && !r.flags;      // bâtiment privé qui attend l'accord d'un administrateur
-  const sevTag = r => r.hidden ? `<span class="state-tag">${waiting(r) ? 'En attente' : 'Masqué'}</span>` : r.status === 'resolved'
+  const sevTag = r => r.hidden ? '<span class="state-tag">Masquée</span>' : r.status === 'resolved'
     ? `<span class="state-tag">${esc(domains[r.domain].done)}</span>`
     : `<span class="sev-tag sev-${r.severity}">${esc(sevOf(r.domain, r.severity).label)}</span>`;
   const progWord = r => r.domain === 'voirie' ? 'Pris en charge' : 'En cours';
@@ -131,37 +165,34 @@
   let loadState = 'wait';
   const setNet = v => { loadState = v; if (v !== 'ok') renderList(); };
   const slowTimer = setTimeout(() => { if (loadState === 'wait') setNet('slow'); }, 15000);
-  const filtered = () => !!(filter.cats.size || filter.sev || filter.mine || filter.q);
-  function clearFilters() { filter.cats.clear(); filter.sev = null; filter.mine = false; filter.q = ''; $('#search').value = ''; }
-  /* Fiches de l'onglet affichables sans aucun filtre, et celles que le site garde de côté (masquées, réparées) */
-  const shownRule = r => team(r.domain) || (r.domain !== 'voirie' && !r.hidden) || (!r.hidden && r.status !== 'resolved');
+  const filtered = () => !!(filter.cats.size || filter.tabs.size || filter.sev || filter.mine || filter.q || filter.date);
+  function clearFilters() { filter.cats.clear(); filter.tabs.clear(); filter.sev = null; filter.mine = false; filter.q = filter.date = filter.from = filter.to = ''; $('#search').value = $('#fltFrom').value = $('#fltTo').value = ''; }
   function asideText() {                                                 // seulement pour les administrateurs : eux les voient dans l'administration
-    if (!isAdmin()) return ''; const l = reports.filter(r => inTab(r) && !shownRule(r)), h = l.filter(r => r.hidden), w = h.filter(r => r.domain === 'prive' && !r.flags).length, m = h.length - w, d = l.length - h.length;
-    const t = [w && `${w} en attente de ton accord`, m && plural(m, 'masquée'), d && plural(d, 'réparée')].filter(Boolean);
+    if (!isAdmin()) return ''; const l = reports.filter(r => inTab(r) && !shownRule(r)), m = l.filter(r => r.hidden).length, d = l.length - m;
+    const t = [m && plural(m, 'masquée'), d && plural(d, 'réparée')].filter(Boolean);
     return t.length ? `${plural(l.length, 'fiche')} hors de la carte : ${t.join(', ')}.<br><button type="button" class="btn small" data-openadm>Voir dans l’administration</button>` : '';
   }
   function emptyText() {
-    if (loadState === 'wait') return '<span class="spin" aria-hidden="true"></span>Chargement des signalements…';
-    if (loadState !== 'ok') return (loadState === 'slow' ? 'Ta connexion est lente, le chargement continue…' : 'Impossible de charger les signalements.<br>Vérifie ta connexion internet.') + '<br><button type="button" class="btn small" data-retry>Réessayer</button>';
-    if (tab !== 'voirie' && !api.ready()) return isAdmin() ? 'Pour activer cet onglet, lance le fichier « A-LANCER.sql » dans Supabase, puis recharge la page.' : 'Cet onglet arrive bientôt.';
-    if (filter.mine && !reports.some(r => myIds.has(r.id))) return (user.anonymous ? 'Tu n’as pas encore de signalement sur cet appareil.' : 'Aucun signalement fait avec ce compte.<br>Ceux faits avant de te connecter n’y sont pas rattachés.') + '<br><button type="button" class="btn small" data-allrep>Voir tous les signalements</button>';
-    if (filter.mine && !reports.some(r => inTab(r) && myIds.has(r.id))) return 'Rien de toi dans cet onglet.<br><button type="button" class="btn small" data-allrep>Voir toutes les fiches</button>';
+    if (loadState === 'wait') return '<span class="spin" aria-hidden="true"></span>Chargement des fiches…';
+    if (loadState !== 'ok') return (loadState === 'slow' ? 'Ta connexion est lente, le chargement continue…' : 'Impossible de charger les fiches.<br>Vérifie ta connexion internet.') + '<br><button type="button" class="btn small" data-retry>Réessayer</button>';
+    if (filter.mine && !reports.some(r => inTab(r) && myIds.has(r.id))) return (tab === 'accueil' ? 'Tu n’as pas encore ajouté de fiche.' : 'Rien de toi dans cet onglet.') + '<br><button type="button" class="btn small" data-allrep>Voir toutes les fiches</button>';
     if (filtered()) {
       const n = reports.filter(r => inTab(r) && shownRule(r)).length;
       return (filter.q ? `Rien ne correspond à « ${esc(filter.q)} ».` : 'Rien ne correspond à ces filtres.') + (n ? `<br>${plural(n, 'fiche')} ${n > 1 ? 'sont cachées' : 'est cachée'} par ${filter.q ? 'la recherche' : 'les filtres'}.<br><button type="button" class="btn small" data-allrep>Tout afficher</button>` : '');
     }
+    if (tab === 'accueil' && myTabs().length < 2) return 'Ton compte est bien actif, mais aucun onglet ne t’est encore ouvert.<br>Demande à un administrateur.';
     const aside = asideText(); if (aside) return aside;
-    return tab === 'voirie' ? 'Aucun signalement ne correspond.<br>Un problème près de chez toi ? Signale-le !' : tab === 'projets' ? (isTeamUser() ? 'Aucun projet pour le moment.<br>Ajoute le premier avec le bouton ＋ en haut.' : 'Aucun projet pour le moment.') : 'Aucun bâtiment pour le moment.<br>Ajoute le premier avec le bouton ＋ en haut.';
+    return (tab === 'accueil' ? 'Aucune fiche pour le moment.' : tab === 'voirie' ? 'Aucun signalement ouvert.' : `Aucun${tab === 'orient' ? 'e' : ''} ${dom().one} pour le moment.`) + (canAdd() ? '<br>Ajoute le premier avec le bouton ＋ en haut.'.replace('le premier', tab === 'accueil' || tab === 'orient' ? 'la première' : 'le premier') : '');
   }
   function renderList() {
     const list = visible(), n = list.length;
-    $('#count').textContent = loadState !== 'ok' && !n ? (loadState === 'fail' ? 'Connexion impossible' : 'Chargement…') : plural(n, domains[curDomain()].one) + (tab !== 'voirie' || filter.mine ? '' : ' ouvert' + (n > 1 ? 's' : ''));
+    $('#count').textContent = loadState !== 'ok' && !n ? (loadState === 'fail' ? 'Connexion impossible' : 'Chargement…') : nb(n, dom()) + (tab !== 'voirie' || filter.mine ? '' : ' ouvert' + (n > 1 ? 's' : ''));
     if (loadState === 'ok' && filtered()) { const all = reports.filter(r => inTab(r) && shownRule(r)).length; if (all > n) $('#count').textContent += ` sur ${all}`; }
     $('#btnList').disabled = !n;
     $('#list').innerHTML = n ? list.map(r =>
       `<button type="button" class="evt ${catClass(r)}${r.status === 'resolved' ? ' resolved' : ''}" data-id="${esc(r.id)}" aria-current="${r.id === selectedId}">
-        <div class="date-badge">${team(r.domain) ? `<b>${new Date(r.createdAt).getDate()}</b><span>${esc(new Date(r.createdAt).toLocaleDateString('fr-FR', { month: 'short' }))}</span>` : `<b>${r.up}</b><span>avis</span>`}</div>
-        <div class="evt-body"><h3>${esc(r.title)}${sevTag(r)}</h3><p>${r.status === 'progress' ? `<b class="prog">${progWord(r)}</b> · ` : ''}${esc(r.place)} · ${esc(ago(r.createdAt))}</p></div></button>`).join('')
+        <div class="date-badge">${tab === 'accueil' ? glyph(iconOf(r)) : !votes(r.domain) ? `<b>${new Date(r.createdAt).getDate()}</b><span>${esc(new Date(r.createdAt).toLocaleDateString('fr-FR', { month: 'short' }))}</span>` : `<b>${r.up}</b><span>avis</span>`}</div>
+        <div class="evt-body"><h3>${esc(r.title)}${sevTag(r)}</h3><p>${r.status === 'progress' ? `<b class="prog">${progWord(r)}</b> · ` : ''}${tab === 'accueil' ? `<b class="in-tab">${esc(isProj(r.domain) ? domains[r.domain].long : tabs[tabOf(r.domain)].short || tabs[tabOf(r.domain)].label)}</b> · ` : ''}${esc(r.place)} · ${esc(ago(r.createdAt))}</p></div></button>`).join('')
       : `<div class="empty">${emptyText()}</div>`;
   }
 
@@ -169,73 +200,88 @@
   const clusterIcon = (n, sev) => L.divIcon({ className: `cluster sev-${sev}`, html: `<span>${n}</span>`, iconSize: [40, 40], iconAnchor: [20, 20] });
   function renderMarkers() {
     layer.clearLayers();
-    const hit = (r, e) => { if (tools.busy()) return; if (picking) { pickedLatLng = e.latlng; pickedGeom = null; endPick(); } else select(r.id, false); };
-    const list = visible(), z = map.getZoom(), cells = new Map(), single = [];
-    const open = reports.find(r => r.id === selectedId && canSee(r)); if (open && !list.includes(open)) list.push(open);   // fiche ouverte : son point est toujours sur la carte
-    list.forEach(r => {
-      if (z >= 17 || r.id === selectedId) return single.push(r);
-      const p = map.project([r.lat, r.lng], z), k = Math.floor(p.x / 46) + ':' + Math.floor(p.y / 46);
-      (cells.get(k) || cells.set(k, []).get(k)).push(r);
-    });
+    const hit = (r, e) => { if (tools.busy()) return; if (picking) return pickAt(e.latlng); select(r.id, false); };
+    const list = visible(), z = map.getZoom(), cells = new Map(), single = [], all = tools.allShapes();
+    const open = reports.find(r => r.id === selectedId && canSee(r)); if (open && !list.includes(open)) list.push(open);   // fiche ouverte : son repère est toujours sur la carte
+    list.forEach(r => spots(r).forEach(x => {
+      const s = { r, ...x }; if (z >= 17 || r.id === selectedId) return single.push(s);
+      const p = map.project(x.at, z), k = Math.floor(p.x / 46) + ':' + Math.floor(p.y / 46);
+      (cells.get(k) || cells.set(k, []).get(k)).push(s);
+    }));
     cells.forEach(g => g.length === 1 ? single.push(g[0]) : addCluster(g));
-    single.forEach(r => {
-      if (r.id === shaping) return;                                       // son tracé est en train d'être modifié
-      if (r.geom) {                                                        // ligne, zone ou parcelles à la place du repère
-        const pts = geo.latlngs(r.geom), on = r.id === selectedId, look = `shape ${catClass(r)}${on ? ' active' : ''}${r.status === 'resolved' ? ' resolved' : ''}`, make = r.geom.type === 'line' ? L.polyline : L.polygon;
-        if (r.geom.type === 'line') L.polyline(pts, { className: 'shape-hit', weight: 22 }).on('click', e => { L.DomEvent.stopPropagation(e); hit(r, e); }).addTo(layer);   // zone de clic plus large que le trait
-        make(pts, { className: look, weight: on ? 6 : 4 }).on('click', e => { L.DomEvent.stopPropagation(e); hit(r, e); }).bindTooltip(document.createTextNode(r.title), { sticky: true, className: 'shape-tip' }).addTo(layer);
-        const px = geo.points(r.geom).map(p => map.project(p, z)), size = Math.max(Math.max(...px.map(p => p.x)) - Math.min(...px.map(p => p.x)), Math.max(...px.map(p => p.y)) - Math.min(...px.map(p => p.y)));
-        if (size >= 26) return;                                            // trop petit à ce zoom : on garde aussi le repère
+    /* Une zone, une ligne ou une esquisse est réduite à son repère ; elle apparaît quand on sélectionne la fiche (ou avec « Tous les tracés ») */
+    list.filter(r => r.id !== shaping && (r.id === selectedId || all)).forEach(r => {
+      const on = r.id === selectedId, go = e => { L.DomEvent.stopPropagation(e); hit(r, e); };
+      if (r.geom) {
+        const pts = geo.latlngs(r.geom), look = `shape ${catClass(r)}${on ? ' active' : ''}${r.status === 'resolved' ? ' resolved' : ''}`, make = r.geom.type === 'line' ? L.polyline : L.polygon;
+        if (r.geom.type === 'line') L.polyline(pts, { className: 'shape-hit', weight: 22 }).on('click', go).addTo(layer);   // zone de clic plus large que le trait
+        make(pts, { className: look, weight: on ? 6 : 4 }).on('click', go).bindTooltip(document.createTextNode(r.title), { sticky: true, className: 'shape-tip' }).addTo(layer);
       }
-      L.marker([r.lat, r.lng], { icon: pinIcon(r, r.id === selectedId), title: r.title, keyboard: true }).on('click', e => hit(r, e)).addTo(layer);
+      if (r.sketch.length) Pith.sketch.layer(map, r.sketch, e => hit(r, e)).addTo(layer);
+      if (on) r.points.forEach(p => L.polyline([[r.lat, r.lng], p.p], { className: 'tie ' + catClass(r), weight: 2, dashArray: '3 7', interactive: false }).addTo(layer));   // relie les repères d'une même fiche
     });
+    single.forEach(({ r, at, i }) => L.marker(at, { icon: pinIcon(r, r.id === selectedId, i), title: r.title, keyboard: true, zIndexOffset: r.id === selectedId ? 1000 : 0 }).on('click', e => hit(r, e)).addTo(layer));
   }
   function addCluster(g) {
-    const lat = g.reduce((a, r) => a + r.lat, 0) / g.length, lng = g.reduce((a, r) => a + r.lng, 0) / g.length;
-    const sev = Math.max(...g.map(r => r.status !== 'resolved' ? r.severity : 1));
-    L.marker([lat, lng], { icon: clusterIcon(g.length, sev), title: plural(g.length, 'fiche'), keyboard: true })
+    const lat = g.reduce((a, x) => a + x.at[0], 0) / g.length, lng = g.reduce((a, x) => a + x.at[1], 0) / g.length, ids = new Set(g.map(x => x.r.id));
+    if (ids.size === 1) { const x = g[0]; return L.marker(x.at, { icon: pinIcon(x.r, false, x.i), title: x.r.title, keyboard: true }).on('click', e => { if (tools.busy()) return; if (picking) return pickAt(e.latlng); select(x.r.id, false); }).addTo(layer); }   // plusieurs repères de la même fiche : un seul dessin
+    const sev = Math.max(...g.map(x => x.r.status !== 'resolved' ? x.r.severity : 1));
+    L.marker([lat, lng], { icon: clusterIcon(ids.size, sev), title: plural(ids.size, 'fiche'), keyboard: true })
       .on('click', () => {
         if (tools.busy()) return;
-        if (picking) { pickedLatLng = L.latLng(lat, lng); pickedGeom = null; return endPick(); }
-        const b = L.latLngBounds(g.map(r => [r.lat, r.lng]));
+        if (picking) return pickAt(L.latLng(lat, lng));
+        const b = L.latLngBounds(g.map(x => x.at));
         b.getNorthEast().equals(b.getSouthWest()) ? map.flyTo([lat, lng], Math.min(map.getMaxZoom(), map.getZoom() + 2)) : map.flyToBounds(b, { maxZoom: 18, padding: [70, 70], duration: .5 });
       }).addTo(layer);
   }
+  document.addEventListener('pith:shapes', renderMarkers);
   map.on('zoomend', renderMarkers);
 
   /* Galerie : jusqu'à 4 photos, chacune cliquable pour l'agrandir. */
-  const gallery = r => {
-    if (!r.photos.length) return '';
-    const pending = r.photos.filter(p => !p.approved).length;
-    return `<div class="gallery n${r.photos.length}">${r.photos.map((p, i) => `<div class="photo-wrap"><img class="photo" src="${esc(p.url)}" alt="Photo ${i + 1} sur ${r.photos.length} du problème signalé" loading="lazy" referrerpolicy="no-referrer">${p.approved ? '' : '<span class="photo-pending">En attente</span>'}</div>`).join('')}</div>`
-      + (pending ? `<p class="hint">${pending > 1 ? pending + ' photos en attente' : '1 photo en attente'} de validation (pas encore visible${pending > 1 ? 's' : ''} par le public).</p>` : '');
-  };
-  /* Statuts : ouvert → pris en charge → réparé (administrateur seulement, vérifié par la base). */
+  const gallery = r => !r.photos.length ? '' : `<div class="gallery n${r.photos.length}">${r.photos.map((p, i) => `<div class="photo-wrap"><img class="photo" src="${esc(p.url)}" alt="Photo ${i + 1} sur ${r.photos.length} de la fiche" loading="lazy" referrerpolicy="no-referrer"></div>`).join('')}</div>`;
+  /* Statuts : ouvert → pris en charge → réparé (droit de modification, vérifié par la base). */
   const STATUS_OF = { resolve: 'resolved', progress: 'progress', reopen: 'open' };
   const statusBtn = (r, attr, extra = '') => r.status === 'progress'
-    ? `<button class="btn small" type="button" ${attr}="reopen"${extra}>${team(r.domain) ? 'Remettre à venir' : 'Remettre ouvert'}</button>`
+    ? `<button class="btn small" type="button" ${attr}="reopen"${extra}>${isProj(r.domain) ? 'Remettre à venir' : 'Remettre ouvert'}</button>`
     : `<button class="btn small" type="button" ${attr}="progress"${extra}>${r.domain === 'voirie' ? 'Prendre en charge' : 'Marquer en cours'}</button>`;
-  /* Critères de la fiche (administratif, technique…) */
+  /* Critères de la fiche (administratif, technique…). Les groupes « secret » n'arrivent de la base que pour les personnes autorisées. */
+  const LOCK = svg('<rect x="4" y="9" width="12" height="8" rx="2"/><path d="M6.500 9V6.500a3.500 3.500 0 017 0V9"/>');
+  const secretTag = '<span class="secret" title="Visible seulement par les administrateurs et les personnes autorisées">' + LOCK + 'Sensible</span>';
   function critHtml(r) {
-    const s = sheets.get(r.id); if (r.domain === 'voirie' || !s) return '';
+    const s = sheets.get(r.id), groups = criteria[r.domain]; if (!groups || !s) return '';
     if (s.failed) return '<p class="hint">Les critères n’ont pas pu être chargés. <button type="button" class="linkbtn" data-act="reload">Réessayer</button></p>';
-    const parts = criteria[r.domain].map(g => {
+    const parts = groups.map(g => {
       const f = g.fields.filter(x => s.details && s.details[x.k] !== undefined);
-      return f.length ? `<section class="crit"><h3>${esc(g.title)}</h3><dl>${f.map(x => `<div${x.type === 'area' ? ' class="wide"' : ''}><dt>${esc(x.label)}</dt><dd>${esc(model.show(x, s.details[x.k]))}</dd></div>`).join('')}</dl></section>` : '';
+      return f.length ? `<section class="crit"><h3>${esc(g.title)}${g.secret ? secretTag : ''}</h3><dl>${f.map(x => `<div${x.type === 'area' ? ' class="wide"' : ''}><dt>${esc(x.label)}</dt><dd>${x.type === 'multi' ? `<ul>${s.details[x.k].map(o => `<li>${esc(o)}</li>`).join('')}</ul>` : esc(model.show(x, s.details[x.k]))}</dd></div>`).join('')}</dl></section>` : '';
     }).join('');
-    return parts + (isTeamUser() && (!parts || !canEdit(r)) ? `<button class="btn small fill" type="button" data-act="edit">${parts ? 'Modifier' : 'Compléter'} les critères</button>` : '');
+    return parts || (canEdit(r) ? '<button class="btn small fill" type="button" data-act="edit">Compléter la fiche</button>' : '');
   }
   /* Documents joints */
   function docsHtml(r) {
-    const s = sheets.get(r.id), edit = isTeamUser() && api.ready(); if (!s || s.failed || (!s.docs.length && !edit)) return '';
+    const s = sheets.get(r.id), edit = canEdit(r), sens = user.sensitive; if (!s || s.failed || (!s.docs.length && !edit)) return '';
     return `<section class="docs"><h3>Documents${s.docs.length ? ` <span>${s.docs.length}</span>` : ''}</h3>
-      ${s.docs.map(d => `<div class="doc"><button type="button" class="doc-open" data-doc="${esc(d.id)}" title="Voir le document"><i class="ext x-${esc(d.ext.slice(0, 3))}">${esc(d.ext)}</i><span><b>${esc(d.name)}</b><small>${esc(docs.fmtSize(d.size))}${team(r.domain) || !edit ? '' : d.isPublic ? ' · visible par tous' : ' · interne'}</small></span></button>${edit ? `${team(r.domain) ? '' : `<button type="button" class="doc-b" data-docpub="${esc(d.id)}" aria-pressed="${d.isPublic}" title="${d.isPublic ? 'Visible par tous. Toucher pour le garder interne' : 'Interne. Toucher pour le rendre visible par tous'}" aria-label="${d.isPublic ? 'Rendre interne' : 'Rendre visible par tous'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/>${d.isPublic ? '' : '<path d="M4 4l16 16"/>'}</svg></button>`}<button type="button" class="doc-b" data-docdel="${esc(d.id)}" title="Retirer" aria-label="Retirer « ${esc(d.name)} »">×</button>` : ''}</div>`).join('')}
-      ${edit ? `<label class="doc-add">${s.sending ? 'Envoi en cours…' : '＋ Ajouter des documents'}<input type="file" id="docFile" accept=".pdf,.docx,.xlsx,.pptx,.doc,.xls,.ppt" multiple${s.sending ? ' disabled' : ''}></label><p class="hint">PDF, Word, Excel ou PowerPoint, 20 Mo maximum.${team(r.domain) ? '' : ' Un document reste interne tant que tu ne le rends pas visible avec l’œil.'}</p>` : ''}</section>`;
+      ${s.docs.map(d => `<div class="doc"><button type="button" class="doc-open" data-doc="${esc(d.id)}" title="Voir le document"><i class="ext x-${esc(d.ext.slice(0, 3))}">${esc(d.ext)}</i><span><b>${esc(d.name)}</b><small>${esc(docs.fmtSize(d.size))}${d.isPublic ? '' : ' · sensible'}</small></span></button>${edit ? `${sens ? `<button type="button" class="doc-b${d.isPublic ? '' : ' on'}" data-docpub="${esc(d.id)}" aria-pressed="${!d.isPublic}" title="${d.isPublic ? 'Visible par tous ceux qui ont accès à cet onglet. Toucher pour le réserver aux personnes autorisées' : 'Document sensible. Toucher pour l’ouvrir à tous ceux qui ont accès à cet onglet'}" aria-label="Document sensible">${LOCK}</button>` : ''}<button type="button" class="doc-b" data-docdel="${esc(d.id)}" title="Retirer" aria-label="Retirer « ${esc(d.name)} »">×</button>` : ''}</div>`).join('')}
+      ${edit ? `<label class="doc-add">${s.sending ? 'Envoi en cours…' : '＋ Ajouter des documents'}<input type="file" id="docFile" accept=".pdf,.docx,.xlsx,.pptx,.doc,.xls,.ppt" multiple${s.sending ? ' disabled' : ''}></label><p class="hint">PDF, Word, Excel ou PowerPoint, 20 Mo maximum.${sens ? (secretDocs(r.domain) ? ' Ajouté comme document sensible : touche le cadenas pour l’ouvrir à tout l’onglet.' : ' Touche le cadenas pour réserver un document aux personnes autorisées.') : ''}</p>` : ''}</section>`;
+  }
+  const secretDocs = d => user.sensitive && (criteria[d] || []).some(g => g.secret);   // ces rubriques portent sur des biens privés : un document y est sensible par défaut
+  /* Commentaires : une discussion par fiche, signée et datée par la base */
+  function commentsHtml(r) {
+    const s = sheets.get(r.id), edit = canEdit(r); if (!s || s.failed) return ''; const l = s.comments || [];
+    if (!l.length && !edit) return '';
+    return `<section class="comments"><h3>Commentaires${l.length ? ` <span>${l.length}</span>` : ''}</h3>
+      ${l.length ? `<div class="cm-list">${l.map(c => `<div class="cm${c.author === user.id ? ' me' : ''}"><p><b>${esc(c.name)}</b><small>${esc(ago(c.at))}</small>${isAdmin() || c.author === user.id ? `<button type="button" class="cm-x" data-cdel="${esc(c.id)}" title="Supprimer" aria-label="Supprimer ce commentaire">×</button>` : ''}</p><div>${esc(c.body)}</div></div>`).join('')}</div>` : ''}
+      ${edit ? `<form class="cm-form" id="cmForm"><textarea id="cmText" maxlength="1000" rows="2" placeholder="Écrire un commentaire…" aria-label="Ton commentaire">${esc(drafts.get(r.id) || '')}</textarea><button class="btn small primary" type="submit">Envoyer</button></form>` : ''}</section>`;
+  }
+  /* Lien entre un signalement et un projet en cours */
+  function linkHtml(r) {
+    const row = (x, t) => `<button type="button" class="tie-row" data-goto="${esc(x.id)}">${ico.link}<span><small>${esc(t)}</small><b>${esc(x.title)}</b></span></button>`;
+    if (isProj(r.domain)) { const l = reports.filter(x => x.project === r.id && canSee(x)); return l.length ? `<section class="ties"><h3>Signalements liés <span>${l.length}</span></h3>${l.map(x => row(x, output.status(x) + ' · ' + x.place)).join('')}</section>` : ''; }
+    const p = r.project && reports.find(x => x.id === r.project && canSee(x)); return p ? `<section class="ties">${row(p, domains[p.domain].long + ' lié')}</section>` : '';
   }
   async function loadSheet(id, force) {
     if (sheets.has(id) && !force && !sheets.get(id).failed) return sheets.get(id);
-    const r = reports.find(x => x.id === id), got = (await api.sheets([id])).get(id) || { details: null, docs: [] };
-    got.details = r && got.details ? model.details(r.domain, got.details) : null; sheets.set(id, got); return got;
+    const r = reports.find(x => x.id === id), [all, cm] = await Promise.all([api.sheets([id]), api.comments(id)]), got = all.get(id) || { details: null, docs: [] };
+    got.details = r && got.details ? model.details(r.domain, got.details) : null; got.comments = cm; sheets.set(id, got); return got;
   }
   function needSheet(id) { loadSheet(id).then(() => { if (selectedId === id) renderCard(); }).catch(e => { sheets.set(id, { details: null, docs: [], failed: true }); if (selectedId === id) renderCard(); toast(e.message, 'error'); }); }
 
@@ -244,38 +290,41 @@
     const card = $('#card');
     document.body.classList.toggle('has-card', !!r);
     if (!r) { card.innerHTML = ''; if ($('#dlgBig').open) $('#dlgBig').close(); return; }
-    const big = $('#dlgBig').open;
-    const dom = domains[r.domain], c = catOf(r), conf = model.confidence(r), mine = myIds.has(r.id), v = myVotes.get(r.id) || 0;
+    const big = $('#dlgBig').open, typing = document.activeElement && document.activeElement.id === 'cmText' ? [$('#cmText').selectionStart, $('#cmText').selectionEnd] : null;
+    const d = domains[r.domain], conf = model.confidence(r), mine = myIds.has(r.id), v = myVotes.get(r.id) || 0;
     card.className = `float card ${catClass(r)}${r.photos.some(p => p.url) ? ' has-ph' : ''}`;
-    const state = waiting(r) ? `<p class="banner-state"><b>En attente.</b> ${isAdmin() ? 'Cette fiche attend ton accord : seuls son auteur et les administrateurs la voient.' : 'Cette fiche attend l’accord d’un administrateur avant d’être visible par tous.'}</p>`
-      : r.hidden ? `<p class="banner-state"><b>Masqué.</b> ${isAdmin() ? 'Seuls son auteur et les administrateurs le voient.' : 'Il est en cours d’examen par un administrateur ; les autres ne le voient plus.'}</p>`
-      : r.domain !== 'voirie' ? (r.status === 'resolved' ? `<p class="banner-state"><b>${esc(dom.done)}.</b> La fiche reste consultable.</p>` : r.status === 'progress' ? '<p class="banner-state prog"><b>En cours.</b></p>' : '')
+    const state = r.hidden ? `<p class="banner-state"><b>Masquée.</b> ${isAdmin() ? 'Seuls son auteur et les administrateurs la voient.' : 'Elle est en cours d’examen par un administrateur ; les autres ne la voient plus.'}</p>`
+      : r.domain !== 'voirie' ? (r.status === 'resolved' ? `<p class="banner-state"><b>${esc(d.done)}.</b> La fiche reste consultable.</p>` : r.status === 'progress' ? '<p class="banner-state prog"><b>En cours.</b></p>' : '')
       : r.status === 'resolved'
-      ? `<p class="banner-state">${r.resolvedBy === 'admin' ? 'Marqué comme réparé par l’administration.' : 'Probablement réparé : plusieurs personnes disent que ce n’est plus le cas.'} Il sera supprimé automatiquement dans ${purgeIn(r)} h.</p>`
-      : r.status === 'progress' ? '<p class="banner-state prog"><b>Pris en charge.</b> L’administration du site s’en occupe ; il reste affiché jusqu’à la réparation.</p>' : '';
+      ? `<p class="banner-state">${r.resolvedBy === 'admin' ? 'Marqué comme réparé.' : 'Probablement réparé : plusieurs personnes disent que ce n’est plus le cas.'} Il sera supprimé automatiquement dans ${purgeIn(r)} h.</p>`
+      : r.status === 'progress' ? '<p class="banner-state prog"><b>Pris en charge.</b> Il reste affiché jusqu’à la réparation.</p>' : '';
     card.innerHTML = `<div class="card-band"></div><div class="card-inner">
       <button class="btn small icon grow${big ? ' on' : ''}" type="button" data-act="big" aria-label="${big ? 'Réduire la fiche' : 'Voir en grand'}" title="${big ? 'Réduire la fiche' : 'Voir en grand'}"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${big ? 'M16 4l-5 5M11 5v4h4M4 16l5-5M9 15v-4H5' : 'M11 4h5v5M16 4l-5.500 5.500M9 16H4v-5M4 16l5.500-5.500'}"/></svg></button>
       <button class="btn small icon close" type="button" data-act="close" aria-label="${big ? 'Fermer la grande fiche' : 'Fermer la fiche'}">✕</button>
-      <div class="tag-row"><span class="tag"><i></i>${esc(c.label)}</span>${sevTag(r)}</div>
+      <div class="tag-row"><span class="tag"><i></i>${esc(kind(r))}</span>${sevTag(r)}</div>
       <h2>${esc(r.title)}</h2>
       <div class="meta">
         <span>${ico.pin}<span>${esc(r.place)}${r.address ? `<small class="addr">${esc(r.address)}</small>` : ''}</span></span>
         ${r.geom ? `<span>${ico.shape}<span>${esc(geo.describe(r.geom))}</span></span>` : ''}
+        ${r.points.length ? `<span>${ico.pin}<span>${r.points.length + 1} repères sur la carte</span></span>` : ''}
+        ${r.sketch.length ? `<span>${ico.shape}<span>Esquisse : ${esc(Pith.sketch.describe(r.sketch))}</span></span>` : ''}
         <span>${ico.cal}<span>${r.domain === 'voirie' ? 'Signalé' : 'Ajouté'} ${esc(ago(r.createdAt))}</span></span>
       </div>
+      ${linkHtml(r)}
       ${state}
       ${gallery(r)}
-      ${team(r.domain) ? '' : `<div class="trust">
-        <div class="trust-head"><span>Indice de confiance</span><b>${esc(r.status === 'resolved' ? (r.resolvedBy === 'admin' ? dom.done : dom.done + ' ?') : conf.label)}</b></div>
+      ${!votes(r.domain) ? '' : `<div class="trust">
+        <div class="trust-head"><span>Indice de confiance</span><b>${esc(r.status === 'resolved' ? (r.resolvedBy === 'admin' ? d.done : d.done + ' ?') : conf.label)}</b></div>
         <div class="meter l${conf.level}${r.status === 'resolved' ? ' resolved' : ''}"><i class="on"></i><i${conf.level >= 2 ? ' class="on"' : ''}></i><i${conf.level >= 3 ? ' class="on"' : ''}></i></div>
       </div>`}
-      ${r.hidden || team(r.domain) ? '' : `<div class="votes">
-        <button class="vote up" type="button" data-act="up" aria-pressed="${v === 1}">${ico.up}<span>${esc(dom.up)}</span><b>${r.up}</b></button>
-        <button class="vote down" type="button" data-act="down" aria-pressed="${v === -1}">${ico.down}<span>${esc(dom.down)}</span><b>${r.down}</b></button>
+      ${r.hidden || !votes(r.domain) ? '' : `<div class="votes">
+        <button class="vote up" type="button" data-act="up" aria-pressed="${v === 1}">${ico.up}<span>${esc(d.up)}</span><b>${r.up}</b></button>
+        <button class="vote down" type="button" data-act="down" aria-pressed="${v === -1}">${ico.down}<span>${esc(d.down)}</span><b>${r.down}</b></button>
       </div>`}
       ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}
       ${critHtml(r)}
       ${docsHtml(r)}
+      ${commentsHtml(r)}
       <div class="card-actions">
         <div class="act-group">
           <a class="btn small primary" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/directions?to=${r.lat.toFixed(5)}%2C${r.lng.toFixed(5)}">Itinéraire</a>
@@ -283,34 +332,43 @@
           <button class="btn small" type="button" data-act="pdf">Fiche en PDF</button>
           <button class="btn small" type="button" data-act="mail">Envoyer par e-mail</button>
         </div>
-        ${canEdit(r) ? `<div class="act-label">${isAdmin() ? 'Administration' : team(r.domain) ? 'Gérer le projet' : 'Ma fiche'}</div>
+        ${canEdit(r) ? `<div class="act-label">${isAdmin() ? 'Administration' : 'Gérer la fiche'}</div>
         <div class="act-group">
           <button class="btn small" type="button" data-act="edit">Modifier</button>
           ${r.geom ? `<button class="btn small" type="button" data-act="shape">${r.geom.type === 'parcels' ? 'Modifier les parcelles' : 'Bouger les points'}</button>` : ''}
-          ${isAdmin() && r.hidden ? `<button class="btn small" type="button" data-act="unhide">${r.domain === 'prive' ? 'Rendre visible' : 'Réafficher'}</button>` : isAdmin() || team(r.domain) ? `${r.status === 'resolved' ? '' : statusBtn(r, 'data-act')}<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : esc(dom.doneAct)}</button>${team(r.domain) ? '' : '<button class="btn small" type="button" data-act="hide">Masquer</button>'}` : ''}
-          <button class="btn small danger" type="button" data-act="delete">Supprimer</button>
+          ${d.sketch ? `<button class="btn small" type="button" data-act="sketch">${r.sketch.length ? 'Modifier l’esquisse' : 'Dessiner une esquisse'}</button>` : ''}
+          ${r.hidden ? (isAdmin() ? '<button class="btn small" type="button" data-act="unhide">Réafficher</button>' : '') : `${d.noStatus ? '' : `${r.status === 'resolved' ? '' : statusBtn(r, 'data-act')}<button class="btn small" type="button" data-act="${r.status === 'resolved' ? 'reopen' : 'resolve'}">${r.status === 'resolved' ? 'Rouvrir' : esc(d.doneAct)}</button>`}${isAdmin() ? '<button class="btn small" type="button" data-act="hide">Masquer</button>' : ''}`}
+          ${canDelete(r) ? '<button class="btn small danger" type="button" data-act="delete">Supprimer</button>' : ''}
         </div>` : ''}
-        ${!mine && !r.hidden && !team(r.domain) ? `<button class="act-flag" type="button" data-act="flag"${myFlags.has(r.id) ? ' disabled' : ''}>${myFlags.has(r.id) ? '⚑ Abus signalé' : '⚑ Signaler un abus'}</button>` : ''}
+        ${!mine && !r.hidden && !isAdmin() ? `<button class="act-flag" type="button" data-act="flag"${myFlags.has(r.id) ? ' disabled' : ''}>${myFlags.has(r.id) ? '⚑ Problème signalé' : '⚑ Signaler un contenu à un administrateur'}</button>` : ''}
       </div></div>`;
+    if (typing && $('#cmText')) { $('#cmText').focus({ preventScroll: true }); $('#cmText').setSelectionRange(...typing); }   // la fiche vient d'être redessinée pendant la saisie
   }
 
   /* ========= Onglets ========= */
+  const myTabs = () => Object.keys(tabs).filter(k => tabLvl(k) >= 1);
+  const addable = () => Object.keys(tabs).filter(k => k !== 'accueil' && tabLvl(k) === 2);
+  const canAdd = () => tab === 'accueil' ? addable().length > 0 : tabLvl(tab) === 2;
+  const LBL = { accueil: ['Toutes les fiches', 'Rechercher partout…', 'Onglets'], voirie: ['Signalements', 'Rechercher une rue, un problème…'], muni: ['', 'Rechercher un bâtiment, une rue…'], prive: ['', 'Rechercher un bâtiment, une rue…'], verrue: ['', 'Rechercher un site, une rue…'], local: ['', 'Rechercher un local, une rue…'], projets: ['', 'Rechercher un projet, une rue…'], orient: ['', 'Rechercher une orientation…'] };
   function paintTabs() {
-    $('#tabs').innerHTML = Object.entries(tabs).filter(([, t]) => !t.team || user.level >= 1).map(([k, t]) => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}" aria-label="${esc(t.label)}">${t.short ? `<span class="tl">${esc(t.label)}</span><span class="ts">${esc(t.short)}</span>` : esc(t.label)}</button>`).join('');
+    $('#tabs').innerHTML = myTabs().map(k => { const t = tabs[k]; return `<button type="button" data-tab="${k}" aria-pressed="${k === tab}" aria-label="${esc(t.label)}">${t.short ? `<span class="tl">${esc(t.label)}</span><span class="ts">${esc(t.short)}</span>` : esc(t.label)}</button>`; }).join('');
     const on = $('#tabs [aria-pressed=true]'), box = $('#tabs'); if (on) box.scrollLeft = on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2;
-    const d = domains[curDomain()], can = (tab === 'voirie' || api.ready()) && (!d.team || isTeamUser());
-    $('#listTitle').textContent = tab === 'voirie' ? 'Signalements' : tabs[tab].label;
-    $('#btnAdd .lbl').textContent = d.add; $('#btnAdd').setAttribute('aria-label', d.add); $('#btnAdd').title = d.add; $('#btnAdd').disabled = !can;
-    $('#search').placeholder = tab === 'voirie' ? 'Rechercher une rue, un problème…' : tab === 'projets' ? 'Rechercher un projet, une rue…' : 'Rechercher un bâtiment, une rue…';
-    $('#strip').setAttribute('aria-label', 'Filtrer par ' + d.sevLabel.toLowerCase()); $('#catLabel').textContent = tab === 'voirie' ? 'Type de problème' : tab === 'projets' ? 'Type de projet' : 'Type de bâtiment';
-    $('#subTabs').hidden = tab !== 'projets'; $('#subTabs').querySelectorAll('[data-sub]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sub === sub)));
-    $('#mineSlot').hidden = tab === 'projets'; $('#chips').setAttribute('aria-label', 'Filtrer par ' + $('#catLabel').textContent.toLowerCase()); paintSorts(); layoutSheet();
+    const d = dom(), l = LBL[tab];
+    $('#listTitle').textContent = l[0] || tabs[tab].label;
+    $('#btnAdd .lbl').textContent = d.add; $('#btnAdd').setAttribute('aria-label', d.add); $('#btnAdd').title = d.add; $('#btnAdd').hidden = !canAdd();
+    $('#search').placeholder = l[1];
+    $('#strip').setAttribute('aria-label', 'Filtrer par ' + d.sevLabel.toLowerCase()); $('#catLabel').textContent = l[2] || (tab === 'projets' ? 'Nature du projet' : d.catLabel);
+    $('#subTabs').hidden = tab !== 'projets'; if (tab === 'projets') $('#subTabs').innerHTML = ['', ...PROJECTS].map(k => `<button type="button" data-sub="${k}" aria-pressed="${k === sub}">${k ? esc(domains[k].label) : 'Tous'}</button>`).join('');
+    $('#chips').setAttribute('aria-label', 'Filtrer par ' + $('#catLabel').textContent.toLowerCase()); paintSorts(); layoutTop(); layoutSheet();
   }
+  /* La barre du haut peut prendre une ou deux lignes : tout le reste se place dessous */
+  function layoutTop() { const b = document.querySelector('.topbar').getBoundingClientRect().bottom; if (b > 0) document.documentElement.style.setProperty('--top', Math.round(b + 10) + 'px'); }
+  addEventListener('resize', layoutTop);
   function showTab(t, keep) {
-    if (!tabs[t] || (tabs[t].team && user.level < 1)) t = 'voirie';
-    tab = t; sub = ''; filter.cats.clear(); filter.sev = null; filter.mine = false; filter.q = ''; $('#search').value = '';
+    if (!tabs[t] || tabLvl(t) < 1) t = 'accueil';
+    tab = t; sub = ''; clearFilters();
     if (!keep) { selectedId = null; setHash(null); }
-    paintTabs(); renderChips(); $('#list').scrollTop = 0; if (!keep) render();
+    paintTabs(); renderChips(); $('#list').scrollTop = 0; $('#panel').scrollTop = 0; if (!keep) render();
   }
   /* Au démarrage et au changement d'onglet : la carte se place pour montrer les fiches, sans qu'aucune reste cachée sous un panneau.
      Si la personne a elle-même bougé la carte, on ne recadre que lorsqu'il n'y a plus rien à voir. */
@@ -319,7 +377,7 @@
   function frameTab() {
     if (selectedId || drawing || picking || tools.busy()) return;
     const list = visible().filter(canSee); if (!list.length) return;
-    const a = clearArea(), pts = list.flatMap(r => r.geom ? geo.points(r.geom) : [[r.lat, r.lng]]), box = a.box;
+    const a = clearArea(), pts = list.flatMap(r => tools.allShapes() ? extent(r) : spots(r).map(x => x.at)), box = a.box;
     if (a.right - a.left < 80 || a.bottom - a.top < 80) return;
     if (pts[moved ? 'some' : 'every'](q => { const p = map.latLngToContainerPoint(q), x = p.x + box.left, y = p.y + box.top; return x > a.left + 10 && x < a.right - 60 && y > a.top + 40 && y < a.bottom - 6; })) return;
     map.flyToBounds(L.latLngBounds(pts), { paddingTopLeft: [a.left - box.left + 40, a.top - box.top + 50], paddingBottomRight: [box.right - a.right + 70, box.bottom - a.bottom + 30], maxZoom: 16, duration: .6 });
@@ -350,14 +408,19 @@
   }
   function select(id, fly = true) {
     if (!drawing) tools.stop();                                          // une mesure en cours cacherait la fiche
-    if (selectedId !== id) $('#card').scrollTop = 0;                     // une autre fiche se lit depuis le début
+    const fresh = selectedId !== id;
     selectedId = id; setHash(id);
     const r = reports.find(x => x.id === id);
-    if (r && !inTab(r)) { showTab(Object.keys(tabs).find(t => tabs[t].domains.includes(r.domain)), true); }
-    tools.parcelOff(); render();
+    if (r && !inTab(r)) showTab(tabOf(r.domain), true);
+    tools.parcelOff(); render(); if (fresh) $('#card').scrollTop = 0;      // une autre fiche se lit depuis le début
     if (!r) return;
     if (!sheets.has(id)) needSheet(id);
-    if (r.geom && fly) { const b = L.latLngBounds(geo.points(r.geom)), z = Math.min(18, map.getBoundsZoom(b.pad(1.2))); return flyToVisible(geo.center(r.geom), Math.max(14, z)); }
+    const e = extent(r);
+    if (e.length > 1 && fly) {                                            // tous ses repères, sa zone et son esquisse tiennent dans la partie visible de la carte
+      const a = clearArea(), w = Math.max(80, a.right - a.left - 110), h = Math.max(80, a.bottom - a.top - 90), c = L.latLngBounds(e).getCenter(); let z = 18;
+      for (; z > 13; z--) { const q = e.map(x => map.project(x, z)), sp = k => Math.max(...q.map(x => x[k])) - Math.min(...q.map(x => x[k])); if (sp('x') <= w && sp('y') <= h) break; }
+      return flyToVisible([c.lat, c.lng], z);
+    }
     if (fly) return flyToVisible([r.lat, r.lng], Math.max(map.getZoom(), 17));
     const a = clearArea(), p = map.latLngToContainerPoint([r.lat, r.lng]), x = p.x + a.box.left, y = p.y + a.box.top;   // point touché mais caché par sa fiche : on le dégage, sans changer le zoom
     if (x < a.left + 20 || x > a.right - 20 || y < a.top + 50 || y > a.bottom - 6) flyToVisible([r.lat, r.lng], map.getZoom());
@@ -396,29 +459,55 @@
   }
   async function fetchAll(isLast, last) {
     const who = api.user();
-    const [rs, ids, vs, fs] = await Promise.all([api.listReports(rows => { if (loadState === 'ok' || !isLast()) return; loadState = 'ok'; clearTimeout(slowTimer); reports = rows; render(); }), api.myReportIds(), api.myVotes(), api.myFlags()]);
+    if (!who.member) { reports = []; myIds = new Set(); myVotes = new Map(); myFlags = new Set(); sheets.clear(); drafts.clear(); user = who; loadState = 'ok'; clearTimeout(slowTimer); closeEverything(); render(); return gate(who); }
+    const [rs, ids, vs, fs] = await Promise.all([api.listReports(rows => { if (loadState === 'ok' || !isLast()) return; user = who; loadState = 'ok'; clearTimeout(slowTimer); reports = rows; gate(who); paintTabs(); renderChips(); render(); }), api.myReportIds(), api.myVotes(), api.myFlags()]);
     if (!isLast()) return last();
     loadState = 'ok'; clearTimeout(slowTimer); user = who; reports = rs; myIds = ids; myVotes = vs; myFlags = fs;
-    $('#btnAdminOpen').hidden = !isAdmin(); sheets.clear();
-    if (tabs[tab].team && user.level < 1) showTab('voirie', true);
-    paintTabs();
+    $('#btnAdminOpen').hidden = !isAdmin(); sheets.clear(); gate(who);
+    if (tabLvl(tab) < 1) showTab('accueil', true);
+    paintTabs(); renderChips();
     if (selectedId && !reports.some(r => r.id === selectedId)) { selectedId = null; setHash(null); }
     render(); if (selectedId) needSheet(selectedId);
     notifyRepaired(); lastLoad = Date.now();
   }
+  function closeEverything() { tools.stop(); document.querySelectorAll('dialog[open]').forEach(d => { if (!['dlgNewPass', 'dlgVerify', 'dlgLegal'].includes(d.id)) d.close(); }); selectedId = null; }
+
+  /* ========= Écran d'accueil : connexion, puis vérification de l'invitation ========= */
+  let wantHash = location.hash;                                          // lien vers une fiche ouvert avant la connexion : on y va juste après
+  function gate(u) {
+    const open = !!u && u.member; if (open) return enter();
+    document.body.classList.add('gated');
+    const step = !u ? 'load' : !u.id || u.anonymous ? 'guest' : 'wait'; document.querySelectorAll('#gate [data-gate]').forEach(e => { e.hidden = e.dataset.gate !== step; });
+    if (step !== 'wait') return; $('#gwErr').textContent = '';
+    $('#gwTitle').textContent = u.setup ? 'Dernière étape' : 'Il manque ton invitation';
+    $('#gwText').textContent = u.setup ? (u.role === 'admin' ? 'Le nouveau site est prêt, mais la base de données n’a pas encore été mise à jour. Dans Supabase, ouvre SQL Editor, colle tout le fichier SQL reçu, appuie sur Run, puis reviens ici.' : 'Le site est en cours de mise à jour. Réessaie un peu plus tard.')
+      : `Ton compte (${u.email || ''}) est bien créé, mais il n’a pas encore accès au site. Demande à un administrateur d’inviter exactement cette adresse, puis vérifie à nouveau.`;
+  }
+  function enter() {
+    if (!document.body.classList.contains('gated')) return; document.body.classList.remove('gated');
+    layoutTop(); layoutSheet(); map.invalidateSize({ animate: false });
+    if (!utils.safeGet(localStorage, HELP_SEEN)) openHelp(); else showNotice();
+    setTimeout(() => { if (wantHash) { const h = wantHash; wantHash = ''; if (/^#r=/.test(h) && !location.hash) { try { history.replaceState(null, '', h); } catch { /* file:// */ } } openFromHash(); } if (!moved) frameTab(); }, 0);
+  }
+  $('#gwRetry').addEventListener('click', () => guarded(async () => { const b = $('#gwRetry'); b.disabled = true; try { await api.refresh(); await loadAll(); if (!api.user().member) $('#gwErr').textContent = 'Toujours pas d’accès pour le moment.'; } finally { b.disabled = false; } }));
+  $('#gwOut').addEventListener('click', () => guarded(async () => { await api.signOut(); await loadAll(); }));
+
   /* Les liens de photos sont temporaires (2 h) : on recharge au retour sur l'onglet s'ils vieillissent. */
   let lastLoad = Date.now();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastLoad > 3600e3 && !busy) loadAll().catch(() => {}); });
 
   /* ========= Filtres, liste, fiche ========= */
   const onFilterClick = ev => {
-    const c = ev.target.closest('[data-cat]'), t = ev.target.closest('[data-tog]');
-    if (c) filter.cats.has(c.dataset.cat) ? filter.cats.delete(c.dataset.cat) : filter.cats.add(c.dataset.cat);
+    const c = ev.target.closest('[data-cat]'), t = ev.target.closest('[data-tog]'), f = ev.target.closest('[data-ftab]');
+    if (f) { filter.tabs.has(f.dataset.ftab) ? filter.tabs.delete(f.dataset.ftab) : filter.tabs.add(f.dataset.ftab); filter.cats.clear(); }
+    else if (c) filter.cats.has(c.dataset.cat) ? filter.cats.delete(c.dataset.cat) : filter.cats.add(c.dataset.cat);
     else if (t) { filter[t.dataset.tog] = !filter[t.dataset.tog]; if (filter[t.dataset.tog]) showList(); }
     else return;
     renderChips(); render();
   };
-  $('#chips').addEventListener('click', onFilterClick);
+  $('#chips').addEventListener('click', onFilterClick); $('#subChips').addEventListener('click', onFilterClick);
+  $('#fltDate').addEventListener('change', ev => { filter.date = ev.target.value; renderChips(); render(); });
+  ['From', 'To'].forEach(k => $('#flt' + k).addEventListener('change', ev => { filter[k.toLowerCase()] = /^\d{4}-\d{2}-\d{2}$/.test(ev.target.value) ? ev.target.value : ''; renderChips(); render(); }));
   $('#mineSlot').addEventListener('click', onFilterClick);
   $('#btnReset').addEventListener('click', () => { clearFilters(); renderChips(); render(); });
   $('#strip').addEventListener('click', ev => {
@@ -438,7 +527,7 @@
     if (ev.target.closest('[data-retry]')) return location.reload();
     if (ev.target.closest('[data-openadm]')) {
       if (!isAdmin()) return; const l = reports.filter(r => inTab(r) && !shownRule(r));      // on ouvre directement la section où elles sont rangées
-      return l.some(waiting) ? openAdmin('todo') : openAdmin('fiches', l.some(r => r.hidden) ? 'hidden' : 'resolved');
+      return openAdmin('fiches', l.some(r => r.hidden) ? 'hidden' : 'resolved');
     }
     if (ev.target.closest('[data-allrep]')) { clearFilters(); renderChips(); return render(); }
     const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) select(b.dataset.id); });
@@ -446,13 +535,21 @@
   /* Fiche en grand (PC) : la même fiche est déplacée dans une fenêtre, avec les images à gauche et les infos à droite. */
   function openBig() { $('#dlgBig').appendChild($('#card')); $('#dlgBig').showModal(); renderCard(); $('#card [data-act=big]').focus(); }
   $('#dlgBig').addEventListener('close', () => { $('#panel').after($('#card')); renderCard(); });
+  $('#card').addEventListener('input', ev => { if (ev.target.id === 'cmText') drafts.set(selectedId, ev.target.value); });
+  $('#card').addEventListener('submit', ev => {
+    if (ev.target.id !== 'cmForm') return; ev.preventDefault(); const id = selectedId, v = model.comment(drafts.get(id)); if (v.error) return void toast(v.error, 'info');
+    guarded(async () => { await api.addComment(id, v.value); drafts.delete(id); const s = sheets.get(id); if (s) s.comments = await api.comments(id); if (selectedId === id) { $('#cmText').blur(); renderCard(); } toast('Commentaire ajouté.'); });
+  });
   $('#card').addEventListener('click', ev => {
+    const go = ev.target.closest('[data-goto]'); if (go) return isUuid(go.dataset.goto) ? select(go.dataset.goto) : undefined;
+    const cd = ev.target.closest('[data-cdel]');
+    if (cd) return void guarded(async () => { const id = selectedId; if (!isUuid(cd.dataset.cdel) || !await ask({ title: 'Supprimer ce commentaire ?', text: 'Il disparaîtra pour tout le monde.', tone: 'danger', ok: 'Supprimer' })) return; await api.removeComment(cd.dataset.cdel); const s = sheets.get(id); if (s) s.comments = await api.comments(id); if (selectedId === id) renderCard(); });
     const dq = ev.target.closest('[data-doc],[data-docpub],[data-docdel]');
     if (dq) {
       const s = sheets.get(selectedId), id = dq.dataset.doc || dq.dataset.docpub || dq.dataset.docdel, d = s && s.docs.find(x => x.id === id), rid = selectedId; if (!d) return;
       if (dq.dataset.doc) return void docs.open(d, () => api.docBlob(d));
       return void guarded(async () => {
-        if (dq.dataset.docpub) { if (!d.isPublic && !await ask({ title: 'Rendre ce document visible par tous ?', text: `« ${d.name} » pourra être ouvert et téléchargé par n’importe quel visiteur du site.`, tone: 'warn', ok: 'Rendre visible' })) return; await api.setDocPublic(d, !d.isPublic); toast(d.isPublic ? 'Document de nouveau interne.' : 'Document visible par tous.'); }
+        if (dq.dataset.docpub) { if (!d.isPublic && !await ask({ title: 'Ouvrir ce document à tout l’onglet ?', text: `« ${d.name} » pourra être lu par toutes les personnes qui ont accès à cet onglet, même sans l’autorisation « infos sensibles ».`, tone: 'warn', ok: 'Ouvrir' })) return; await api.setDocPublic(d, !d.isPublic); toast(d.isPublic ? 'Document réservé aux personnes autorisées.' : 'Document visible par tout l’onglet.'); }
         else { if (!await ask({ title: 'Retirer ce document ?', text: `« ${d.name} » sera supprimé définitivement.`, tone: 'danger', ok: 'Supprimer' })) return; await api.removeDoc(d); toast('Document supprimé.'); }
         await loadSheet(rid, true); renderCard();
       });
@@ -467,8 +564,9 @@
       if (navigator.share && matchMedia('(pointer:coarse)').matches) return navigator.share({ title: r.title, text: `${r.title} — ${r.place}`, url }).catch(() => {});
       return (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Lien copié.')).catch(() => toast(url, 'info'));
     }
-    if (act === 'edit') return void guarded(async () => { if (r.domain !== 'voirie' && isTeamUser()) await loadSheet(r.id); if ($('#dlgBig').open) $('#dlgBig').close(); openForm(r); });
+    if (act === 'edit') return void guarded(async () => { if (criteria[r.domain]) await loadSheet(r.id); if ($('#dlgBig').open) $('#dlgBig').close(); openForm(r); });
     if (act === 'shape') return r.geom && canEdit(r) ? editShape(r) : undefined;
+    if (act === 'sketch') return canEdit(r) ? editSketch(r) : undefined;
     if (act === 'reload') { sheets.delete(r.id); return needSheet(r.id); }
     if (act === 'pdf') return void makePdf(r, a).then(f => { if (f) { docs.save(f.blob, f.name); toast('Fiche enregistrée dans tes téléchargements.'); } });
     if (act === 'mail') return openMail(r);
@@ -478,7 +576,7 @@
         replace(await api.vote(r.id, next)); next ? myVotes.set(r.id, next) : myVotes.delete(r.id);
         if (next) toast(next === 1 ? 'Merci, ton avis renforce cette fiche.' : `Merci, ton avis « ${domains[r.domain].down} » est pris en compte.`);
       } else if (act === 'flag') {
-        if (!await ask({ title: 'Signaler ce contenu ?', text: 'Hors sujet, insultes, données personnelles… Un administrateur l’examinera.', tone: 'warn', ok: 'Signaler' })) return;
+        if (!await ask({ title: 'Signaler ce contenu ?', text: 'Erreur, hors sujet, données personnelles… Un administrateur l’examinera.', tone: 'warn', ok: 'Signaler' })) return;
         const after = await api.flag(r.id); myFlags.add(r.id);
         if (after) replace(after); else reports = reports.filter(x => x.id !== r.id);     // masqué automatiquement : il quitte la carte tout de suite
         toast('Merci, le contenu sera examiné.');
@@ -488,11 +586,11 @@
         await api.deleteReport(r.id); reports = reports.filter(x => x.id !== r.id); selectedId = null; setHash(null); toast('Fiche supprimée.');
       } else if (['resolve', 'progress', 'reopen'].includes(act)) {
         replace(await api.updateReport(r.id, { status: STATUS_OF[act] }));
-        toast(r.domain !== 'voirie' ? 'Suivi mis à jour.' : { progress: 'Marqué « pris en charge » : tout le monde le voit.', resolve: 'Marqué réparé. Il sera supprimé dans 24 h, tu peux le rouvrir d’ici là.', reopen: 'Signalement remis ouvert.' }[act]);
+        toast(r.domain !== 'voirie' ? 'Suivi mis à jour.' : { progress: 'Marqué « pris en charge ».', resolve: 'Marqué réparé. Il sera supprimé dans 24 h, tu peux le rouvrir d’ici là.', reopen: 'Signalement remis ouvert.' }[act]);
       } else if (act === 'hide') {
         replace(await api.updateReport(r.id, { hidden: true })); selectedId = null; setHash(null); toast('Fiche masquée. Tu la retrouves dans Administration.');
       } else if (act === 'unhide') {
-        replace(await api.updateReport(r.id, { hidden: false })); toast('Fiche visible par tous.');
+        replace(await api.updateReport(r.id, { hidden: false })); toast('Fiche de nouveau visible.');
       }
       render();
     });
@@ -502,7 +600,7 @@
   $('#card').addEventListener('change', async ev => {
     if (ev.target.id !== 'docFile') return; const files = [...ev.target.files], rid = selectedId, s = sheets.get(rid); ev.target.value = ''; if (!files.length || !s || s.sending) return;
     s.sending = true; renderCard(); let ok = 0; const bad = [];
-    for (const f of files.slice(0, 20)) { try { const c = await docs.check(f); await api.addDoc(rid, f, c.name, c.ext, c.mime, false); ok++; } catch (e) { bad.push(e.message); } }
+    for (const f of files.slice(0, 20)) { try { const c = await docs.check(f); await api.addDoc(rid, f, c.name, c.ext, c.mime, !secretDocs((reports.find(x => x.id === rid) || { domain: 'voirie' }).domain)); ok++; } catch (e) { bad.push(e.message); } }
     s.sending = false; try { await loadSheet(rid, true); } catch { /* la liste se rechargera */ } if (selectedId === rid) renderCard();
     if (bad.length) toast((ok ? plural(ok, 'document') + (ok > 1 ? ' ajoutés. ' : ' ajouté. ') : '') + bad[0], 'error'); else toast(ok > 1 ? ok + ' documents ajoutés.' : 'Document ajouté.');
   });
@@ -537,19 +635,19 @@
     toast('PDF téléchargé : ajoute-le en pièce jointe dans ton message.');
   });
 
-  let listNow = [];
-  const listTitle = () => (tab === 'projets' && sub ? domains[sub].long : tab === 'voirie' ? 'Voirie' : tabs[tab].label);
-  const listNote = () => filter.cats.size || filter.sev || filter.mine || filter.q ? 'Seulement les fiches correspondant aux filtres choisis.' : '';
+  let listNow = []; const listSheets = new Map();                       // critères chargés pour la liste (sans les commentaires)
+  const listTitle = () => (tab === 'projets' && sub ? domains[sub].long : tab === 'accueil' ? 'toutes les fiches' : tab === 'voirie' ? domains.voirie.long : tabs[tab].label);
+  const listNote = () => filtered() ? 'Seulement les fiches correspondant aux filtres choisis.' : '';
   $('#btnList').addEventListener('click', () => guarded(async () => {
     listNow = visible().filter(r => !r.hidden).sort(byPriority); if (!listNow.length) return toast('Rien à lister ici.', 'info');
-    if (tab !== 'voirie') { const b = $('#btnList'); b.textContent = 'Chargement…'; let got; try { got = await api.sheets(listNow.map(r => r.id)); } finally { b.textContent = 'Liste'; } listNow.forEach(r => { const g = got.get(r.id); if (g) { g.details = g.details ? model.details(r.domain, g.details) : null; sheets.set(r.id, g); } }); }
+    if (listNow.some(r => criteria[r.domain])) { const b = $('#btnList'); b.textContent = 'Chargement…'; let got; try { got = await api.sheets(listNow.map(r => r.id)); } finally { b.textContent = 'Liste'; } listNow.forEach(r => { const g = got.get(r.id); if (g) { g.details = g.details ? model.details(r.domain, g.details) : null; const o = sheets.get(r.id); if (o) g.comments = o.comments; listSheets.set(r.id, g); } }); }
     $('#lsTitle').textContent = 'Liste résumée : ' + listTitle(); $('#lsLead').textContent = `${plural(listNow.length, 'fiche')}, de la plus importante à la moins importante. ${listNote()}`;
-    $('#lsRows').innerHTML = listNow.map((r, i) => `<button type="button" class="ls ${catClass(r)}" data-id="${esc(r.id)}"><b class="n">${i + 1}</b><span class="t"><b>${esc(r.title)}</b><small>${esc(r.place)} · ${esc(catOf(r).label)}${r.status === 'open' ? '' : ' · ' + esc(output.status(r))}</small></span><span class="sev-tag sev-${r.severity}">${esc(sevOf(r.domain, r.severity).label)}</span></button>`).join('');
+    $('#lsRows').innerHTML = listNow.map((r, i) => `<button type="button" class="ls ${catClass(r)}" data-id="${esc(r.id)}"><b class="n">${i + 1}</b><span class="t"><b>${esc(r.title)}</b><small>${esc(r.place)} · ${esc(kind(r))}${r.status === 'open' ? '' : ' · ' + esc(output.status(r))}</small></span><span class="sev-tag sev-${r.severity}">${esc(sevOf(r.domain, r.severity).label)}</span></button>`).join('');
     $('#dlgList').showModal(); $('#lsRows').scrollTop = 0;
   }));
   $('#lsRows').addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (b && isUuid(b.dataset.id)) { $('#dlgList').close(); select(b.dataset.id); } });
-  $('#lsPdf').addEventListener('click', async ev => { const b = ev.currentTarget; b.disabled = true; try { docs.save(await output.listPdf('Liste résumée : ' + listTitle(), listNote(), listNow, sheets), output.fileName('Liste ' + listTitle()) + '.pdf'); toast('Liste enregistrée dans tes téléchargements.'); } catch (e) { console.warn('liste', e); toast('Impossible de créer le PDF.', 'error'); } finally { b.disabled = false; } });
-  $('#lsCsv').addEventListener('click', () => { docs.save(output.listCsv(listNow, sheets), output.fileName('Liste ' + listTitle()) + '.csv'); toast('Tableur enregistré dans tes téléchargements.'); });
+  $('#lsPdf').addEventListener('click', async ev => { const b = ev.currentTarget; b.disabled = true; try { docs.save(await output.listPdf('Liste résumée : ' + listTitle(), listNote(), listNow, listSheets), output.fileName('Liste ' + listTitle()) + '.pdf'); toast('Liste enregistrée dans tes téléchargements.'); } catch (e) { console.warn('liste', e); toast('Impossible de créer le PDF.', 'error'); } finally { b.disabled = false; } });
+  $('#lsCsv').addEventListener('click', () => { docs.save(output.listCsv(listNow, listSheets), output.fileName('Liste ' + listTitle()) + '.csv'); toast('Tableur enregistré dans tes téléchargements.'); });
 
   /* ========= Géolocalisation (uniquement sur clic, jamais envoyée au serveur) ========= */
   function locate(done, end = () => {}) {
@@ -606,17 +704,34 @@
   /* ========= Choix d'un point sur la carte ========= */
   map.on('click', e => {
     if (tools.busy()) return;
-    if (picking) { pickedLatLng = e.latlng; pickedGeom = null; endPick(); return; }
+    if (picking) return pickAt(e.latlng);
     if (selectedId) return deselect();
     if (tools.info()) tools.showPlace(e.latlng);
   });
+  /* Clic droit sur la carte (ordinateur) : nouvelle fiche exactement à cet endroit */
+  map.on('contextmenu', e => {
+    if (!matchMedia('(pointer:fine)').matches || tools.busy() || picking || drawing || !canAdd()) return; L.DomEvent.preventDefault(e.originalEvent);
+    if (!config.BOUNDS.contains(e.latlng)) return toast('Cet endroit est en dehors de Pithiviers.', 'info'); addFiche(e.latlng);
+  });
+  /* Depuis l'accueil, il faut d'abord dire dans quel onglet ranger la fiche */
+  let whereAt = null;
+  function addFiche(at) {
+    if (tab !== 'accueil') return openForm(null, { at }); const l = addable(); if (!l.length) return; if (l.length === 1) return openForm(null, { domain: firstDomain(l[0]), at });
+    whereAt = at || null; $('#whLead').textContent = at ? 'La fiche sera placée à l’endroit du clic. Choisis l’onglet où la ranger.' : 'Choisis l’onglet où ranger la fiche.';
+    $('#whList').innerHTML = l.map(k => `<button type="button" class="cat-${tabs[k].tone}" data-where="${k}"><i>${glyph(domains[tabs[k].domains[0]].icon)}</i><span>${esc(tabs[k].label)}</span></button>`).join(''); $('#dlgWhere').showModal();
+  }
+  const firstDomain = k => tabs[k].domains[0];
+  $('#whList').addEventListener('click', ev => { const b = ev.target.closest('[data-where]'); if (!b || !tabs[b.dataset.where]) return; const at = whereAt; $('#dlgWhere').close(); openForm(null, { domain: firstDomain(b.dataset.where), at }); });
   const pickedText = () => pickedGeom ? (pickedGeom.type === 'parcels' ? '' : `${pickedGeom.type === 'line' ? 'Ligne' : 'Zone'} dessinée ✓ · `) + geo.describe(pickedGeom) : 'Position choisie ✓';
   function showPicked() {
     $('#shapeBtn').hidden = !pickedGeom; if (pickedGeom) $('#shapeBtn').textContent = pickedGeom.type === 'parcels' ? 'Modifier les parcelles' : 'Bouger les points';
     if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
-    const ok = pickedText();
+    const ok = pickedText(); paintMore();
     if (pickedLatLng) {
-      pickMarker = pickedGeom ? (pickedGeom.type === 'line' ? L.polyline : L.polygon)(geo.latlngs(pickedGeom), { className: 'draw-shape', weight: 4, interactive: false }).addTo(map) : L.circleMarker(pickedLatLng, { radius: 9, color: '#fff', weight: 3, fillColor: '#c0623a', fillOpacity: 1, className: 'picked', interactive: false }).addTo(map);
+      pickMarker = L.layerGroup().addTo(map);
+      if (pickedGeom) (pickedGeom.type === 'line' ? L.polyline : L.polygon)(geo.latlngs(pickedGeom), { className: 'draw-shape', weight: 4, interactive: false }).addTo(pickMarker);
+      if (pickedSketch.length) Pith.sketch.layer(map, pickedSketch).addTo(pickMarker);
+      [pickedLatLng, ...picks.map(x => x.p)].forEach(x => L.circleMarker(x, { radius: 9, color: '#fff', weight: 3, fillColor: '#c0623a', fillOpacity: 1, className: 'picked', interactive: false }).addTo(pickMarker));
       const key = pickedLatLng.lat.toFixed(6) + ',' + pickedLatLng.lng.toFixed(6);
       if (key !== geoKey) { geoKey = key; pickedAddress = null; addrJob = resolveAddress(pickedLatLng, key); }
       $('#pickInfo').textContent = pickedAddress ? ok + ' · ' + pickedAddress : ok;
@@ -632,15 +747,63 @@
     const pl = $('#fPlace'), street = a.split(',')[0];
     if (!pl.value.trim() || pl.value === autoPlace) { pl.value = street.slice(0, 80); autoPlace = pl.value; }
   }
-  function startPick() { picking = true; document.body.classList.add('picking'); $('#dlgForm').close(); }
-  function endPick() { picking = false; document.body.classList.remove('picking'); showPicked(); $('#dlgForm').showModal(); }
-  $('#pickBtn').addEventListener('click', startPick);
+  function startPick(more) {
+    picking = more ? 'more' : 'main'; picking2 = [...picks]; document.body.classList.add('picking'); $('#dlgForm').close(); bannerText(); if (more) showPicked();
+  }
+  function bannerText() {
+    const more = picking === 'more', n = picks.length; $('#pickOk').hidden = !more; $('#pickUndo').hidden = !more || !n;
+    $('#bannerTxt').textContent = more ? `Touche la carte pour chaque repère en plus${n ? ` (${n})` : ''}` : `Touche la carte pour placer ${domains[formDomain].place}`;
+  }
+  /* Un endroit vient d'être touché : repère principal, ou un repère de plus */
+  function pickAt(ll) {
+    if (picking === 'more') {
+      if (!config.BOUNDS.contains(ll)) return toast('Cet endroit est en dehors de Pithiviers.', 'info'); if (picks.length >= 30) return toast('30 repères en plus au maximum.', 'info');
+      picks.push({ p: [+ll.lat.toFixed(7), +ll.lng.toFixed(7)] }); formDirty = true; showPicked(); return bannerText();
+    }
+    pickedLatLng = ll; pickedGeom = null; formDirty = true; endPick();
+  }
+  function endPick() { picking = false; picking2 = null; document.body.classList.remove('picking'); showPicked(); $('#dlgForm').showModal(); }
+  const cancelPicking = () => { if (picking === 'more') picks = picking2; endPick(); };
+  $('#pickBtn').addEventListener('click', () => startPick());
+  $('#pickOk').addEventListener('click', endPick); $('#pickUndo').addEventListener('click', () => { picks.pop(); showPicked(); bannerText(); });
+  /* Plusieurs repères pour une même fiche, chacun avec sa forme */
+  $('#moreBtn').addEventListener('click', () => { if (!pickedLatLng) return void toast('Place d’abord le premier repère.', 'info'); startPick(true); });
+  function paintMore() {
+    $('#moreList').innerHTML = picks.map((x, i) => `<div class="more"><i>${glyph(x.i || pickedIcon || catIcon())}</i><b>Repère ${i + 2}</b><select data-mi="${i}" aria-label="Forme du repère ${i + 2}"><option value="">Même forme</option>${Object.entries(icons).map(([k, c]) => `<option value="${k}"${x.i === k ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select><button type="button" data-mx="${i}" aria-label="Retirer le repère ${i + 2}">×</button></div>`).join('');
+  }
+  $('#moreList').addEventListener('click', ev => { const b = ev.target.closest('[data-mx]'); if (!b) return; picks.splice(Number(b.dataset.mx), 1); formDirty = true; showPicked(); });
+  $('#moreList').addEventListener('change', ev => { const x = picks[Number(ev.target.dataset.mi)]; if (!x) return; if (icons[ev.target.value]) x.i = ev.target.value; else delete x.i; paintMore(); });
+  /* Forme du repère : celle du type choisi, ou une autre au choix */
+  const catIcon = () => { const d = domains[formDomain], c = d.cats[$('#fCat').value]; return (c && c.icon) || d.icon; };
+  function paintIcons() {
+    const on = pickedIcon || catIcon();
+    $('#iconPick').innerHTML = Object.entries(icons).map(([k, c]) => `<button type="button" role="radio" data-icon="${k}" aria-checked="${k === on}" tabindex="${k === on ? 0 : -1}" title="${esc(c.label)}" aria-label="${esc(c.label)}">${glyph(k)}</button>`).join('');
+  }
+  const setIcon = k => { if (!icons[k]) return; pickedIcon = k === catIcon() ? null : k; formDirty = true; paintIcons(); paintMore(); };
+  $('#iconPick').addEventListener('click', ev => { const b = ev.target.closest('[data-icon]'); if (b) setIcon(b.dataset.icon); });
+  $('#iconPick').addEventListener('keydown', ev => {
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key]; if (!d) return; ev.preventDefault(); const k = Object.keys(icons);
+    setIcon(k[(k.indexOf(pickedIcon || catIcon()) + d + k.length) % k.length]); $('#iconPick [aria-checked=true]').focus();
+  });
+  $('#fCat').addEventListener('change', () => { paintIcons(); paintMore(); });
+  /* Esquisse (onglet Grandes orientations) */
+  const sketchPos = l => { const b = L.latLngBounds(Pith.sketch.points(l)).getCenter(); return L.latLng(+b.lat.toFixed(7), +b.lng.toFixed(7)); };
+  function paintSketch() { $('#sketchBtn').textContent = pickedSketch.length ? 'Modifier le dessin' : 'Dessiner sur la carte'; $('#sketchInfo').textContent = pickedSketch.length ? 'Dessiné ✓ · ' + Pith.sketch.describe(pickedSketch) : 'Crayon, lignes, flèches, zones et textes, en couleur.'; }
+  $('#sketchBtn').addEventListener('click', () => {
+    drawing = true; $('#dlgForm').close(); if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
+    const back = () => { drawing = false; paintSketch(); showPicked(); $('#dlgForm').showModal(); };
+    sketcher.start(pickedSketch, { cancel: back, done: l => { pickedSketch = l; formDirty = true; if (!pickedLatLng && l.length) pickedLatLng = sketchPos(l); back(); } });
+  });
+  function editSketch(r) {
+    if ($('#dlgBig').open) $('#dlgBig').close(); const back = () => { shaping = null; drawing = false; render(); };
+    shaping = r.id; drawing = true; renderMarkers();
+    sketcher.start(r.sketch, { cancel: back, done: l => { back(); guarded(async () => { const ok = l.length ? model.sketch(l) : null; if (l.length && !ok) throw new Error('Cette esquisse ne peut pas être enregistrée.'); replace(await api.updateReport(r.id, { sketch: ok })); toast(l.length ? 'Esquisse enregistrée.' : 'Esquisse effacée.'); select(r.id, false); }); } });
+  }
   /* Dessiner une ligne ou une zone à la place du repère */
   function startDraw(type, from) {
-    if (type === 'parcels' && !api.ready()) return toast('Il faut d’abord lancer « A-LANCER.sql » dans Supabase.', 'info');
     drawing = true; $('#dlgForm').close(); if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
     const back = () => { drawing = false; showPicked(); $('#dlgForm').showModal(); };
-    tools.start(type, { ...(from ? { edit: type !== 'parcels', pts: from.pts, items: from.items } : {}), done: g => { pickedGeom = g; const c = geo.center(g); pickedLatLng = L.latLng(c[0], c[1]); back(); fillParcels(g); }, cancel: back });
+    tools.start(type, { ...(from ? { edit: type !== 'parcels', pts: from.pts, items: from.items } : {}), done: g => { pickedGeom = g; formDirty = true; const c = geo.center(g); pickedLatLng = L.latLng(c[0], c[1]); back(); fillParcels(g); }, cancel: back });
   }
   /* Numéros et surface totale des parcelles choisies, recopiés dans les critères */
   function fillParcels(g) {
@@ -661,44 +824,49 @@
         const ok = model.geom(g), c = geo.center(g); if (!ok) throw new Error('Ce tracé sort de Pithiviers ou a trop de points.');
         const far = utils.distance([r.lat, r.lng], c) > 25, address = far ? await utils.reverseAddress(c[0], c[1]).catch(() => null) : null;
         const n = await api.updateReport(r.id, { geom: ok, lat: c[0], lng: c[1], ...(address ? { address: address.slice(0, 160) } : {}) }); replace(n);
-        if (g.type === 'parcels' && r.domain !== 'voirie' && isTeamUser()) { const s = await loadSheet(r.id), i = geo.info(g); await api.saveDetails(r.id, { ...(s.details || {}), parcelle: i.refs.slice(0, 400), surf_parcelle: i.m2 }); sheets.delete(r.id); }
+        if (g.type === 'parcels' && criteria[r.domain] && model.fieldsOf(r.domain).some(f => f.k === 'parcelle')) { const s = await loadSheet(r.id), i = geo.info(g); await api.saveDetails(r.id, { ...(s.details || {}), parcelle: i.refs.slice(0, 400), surf_parcelle: i.m2 }); sheets.delete(r.id); }
         toast(g.type === 'parcels' ? 'Parcelles enregistrées.' : 'Tracé enregistré.'); select(r.id, false);
       });
     } });
   }
   $('#lineBtn').addEventListener('click', () => startDraw('line')); $('#areaBtn').addEventListener('click', () => startDraw('area'));
-  $('#dlgForm').addEventListener('close', () => { if (!picking && !drawing) { pickedLatLng = null; pickedGeom = null; showPicked(); } });   // fermé sans envoyer : on retire le repère
-  $('#cancelPick').addEventListener('click', endPick);
+  $('#dlgForm').addEventListener('close', () => { if (!picking && !drawing) { pickedLatLng = null; pickedGeom = null; picks = []; pickedSketch = []; showPicked(); } });   // fermé sans envoyer : on retire le repère
+  $('#cancelPick').addEventListener('click', cancelPicking);
   $('#gpsBtn').addEventListener('click', () => {
     const b = $('#gpsBtn'); b.disabled = true; b.textContent = 'Recherche…';     // le GPS peut prendre quelques secondes
-    locate(ll => { if (!$('#dlgForm').open) return; pickedLatLng = ll; pickedGeom = null; showPicked(); map.setView(ll, 18); }, () => { b.disabled = false; b.textContent = 'Ma position'; });
+    locate(ll => { if (!$('#dlgForm').open) return; pickedLatLng = ll; pickedGeom = null; formDirty = true; showPicked(); map.setView(ll, 18); }, () => { b.disabled = false; b.textContent = 'Ma position'; });
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && picking) { e.preventDefault(); setTimeout(endPick, 0); } });   // après la touche : sinon Échap refermerait aussitôt le formulaire
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && picking) { e.preventDefault(); setTimeout(cancelPicking, 0); } });   // après la touche : sinon Échap refermerait aussitôt le formulaire
 
   /* ========= Formulaire : signaler / modifier ========= */
   /* Adapte le formulaire à l'onglet : textes, types, importance et critères */
-  function paintForm(domain, r) {
+  function paintForm(domain, r, kept) {
     formDomain = domain; const d = domains[domain], keepCat = $('#fCat').value, keepSev = $('#fSev').value;
-    $('#fDomBox').hidden = !team(domain) || !!r; $('#fDomain').value = domain;
-    $('#fTitleLbl').textContent = d.titleLabel; $('#fTitle').placeholder = d.titleHint; $('#fSevLbl').textContent = d.sevLabel; $('#fCatLbl').textContent = domain === 'voirie' ? 'Type de problème' : 'Type';
+    $('#fDomBox').hidden = !isProj(domain) || !!r; $('#fDomain').innerHTML = PROJECTS.map(k => `<option value="${k}"${k === domain ? ' selected' : ''}>${esc(domains[k].label)}</option>`).join('');
+    $('#fTitleLbl').textContent = d.titleLabel; $('#fTitle').placeholder = d.titleHint; $('#fSevLbl').textContent = d.sevLabel; $('#fCatLbl').textContent = d.catLabel;
     $('#fCat').innerHTML = '<option value="" disabled selected>Choisir…</option>' + Object.entries(d.cats).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('');
     $('#fSev').innerHTML = '<option value="" disabled selected>Choisir…</option>' + Object.keys(severities).map(k => { const s = sevOf(domain, k); return `<option value="${k}">${esc(s.label)} · ${esc(s.hint)}</option>`; }).join('');
     if (d.cats[keepCat]) $('#fCat').value = keepCat; if (keepSev) $('#fSev').value = keepSev;
-    $('#fDesc').placeholder = domain === 'voirie' ? 'Depuis quand ? Qu’est-ce qui est dangereux ?' : team(domain) ? 'En quoi consiste le projet ?' : 'Ce qu’il faut savoir sur ce bâtiment'; $('#fPublic').hidden = team(domain);
-    $('#fPhotoHint').textContent = 'Pas de visage, de plaque d’immatriculation ni de personne reconnaissable. ' + (team(domain) ? 'Seules les personnes invitées verront tes photos ; elles' : isAdmin() ? 'Tes photos seront visibles tout de suite ; elles' : 'Tes photos seront visibles par tous après un contrôle rapide par un administrateur ; elles') + ' sont réduites et leurs données cachées (GPS, appareil) sont supprimées. Un PDF est transformé en images, une par page.';
-    $('#bannerTxt').textContent = domain === 'voirie' ? 'Touche la carte pour placer le problème' : team(domain) ? 'Touche la carte pour placer le projet' : 'Touche la carte pour placer le bâtiment';
-    const s = r && sheets.get(r.id), v = (s && s.details) || {};
-    $('#critBox').innerHTML = !isTeamUser() || !api.ready() ? '' : (criteria[domain] || []).map(g => `<fieldset class="crits"><legend>${esc(g.title)}</legend>${g.fields.map(f => {
-      const id = 'c_' + f.k, val = v[f.k] === undefined ? '' : String(v[f.k]).replace('.', f.type === 'm2' || f.type === 'eur' ? ',' : '.'), lab = `<label for="${id}">${esc(f.label)}${f.type === 'm2' ? ' (m²)' : f.type === 'eur' ? ' (€)' : ''}</label>`;
+    $('#fDesc').placeholder = d.descHint; $('#fSketchBox').hidden = !d.sketch;
+    /* Voirie : lien avec un projet en cours, si la personne a accès aux projets */
+    const pr = reports.filter(x => isProj(x.domain) && canSee(x) && (x.status !== 'resolved' || (r && r.project === x.id))).sort((a, b) => a.title.localeCompare(b.title, 'fr'));
+    $('#fProjBox').hidden = domain !== 'voirie' || lvl('projet_muni') < 1 || !pr.length; $('#fProject').innerHTML = '<option value="">Aucun</option>' + pr.map(x => `<option value="${esc(x.id)}"${r && r.project === x.id ? ' selected' : ''}>${esc(x.title)} (${esc(domains[x.domain].label)})</option>`).join('');
+    const s = r && sheets.get(r.id), v = kept || (s && s.details) || {};
+    $('#critBox').innerHTML = (criteria[domain] || []).filter(g => !g.secret || user.sensitive).map(g => `<fieldset class="crits${g.secret ? ' is-secret' : ''}"><legend>${esc(g.title)}${g.secret ? secretTag : ''}</legend>${g.fields.map(f => {
+      const id = 'c_' + f.k, raw = v[f.k], val = raw === undefined || Array.isArray(raw) ? '' : typeof raw === 'number' ? String(raw).replace('.', ',') : raw, lab = `<label for="${id}">${esc(f.label)}${f.type === 'm2' ? ' (m²)' : f.type === 'eur' ? ' (€)' : ''}</label>`;
+      if (f.type === 'multi') return `<div class="field wide"><label id="${id}">${esc(f.label)}</label><div class="multi" role="group" aria-labelledby="${id}">${f.options.map(o => `<label class="check"><input type="checkbox" data-critm="${f.k}" value="${esc(o)}"${Array.isArray(raw) && raw.includes(o) ? ' checked' : ''}> <span>${esc(o)}</span></label>`).join('')}</div></div>`;
       const inp = f.type === 'select' ? `<select id="${id}" data-crit="${f.k}"><option value="">Non renseigné</option>${f.options.map(o => `<option${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`
         : f.type === 'area' ? `<textarea id="${id}" data-crit="${f.k}" maxlength="900" placeholder="${esc(f.hint || '')}">${esc(val)}</textarea>`
         : `<input id="${id}" data-crit="${f.k}" type="${f.type === 'date' ? 'date' : 'text'}"${f.type === 'm2' || f.type === 'eur' ? ' inputmode="decimal"' : ''} maxlength="${f.max || 140}" placeholder="${esc(f.hint || '')}" value="${esc(val)}">`;
       return `<div class="field${f.type === 'area' ? ' wide' : ''}">${lab}${inp}${f.cadastre ? '<button class="linkbtn" type="button" id="cadFill">Remplir avec le cadastre et le PLU</button>' : ''}</div>`; }).join('')}</fieldset>`).join('');
+    paintIcons(); paintMore();
   }
-  $('#fDomain').addEventListener('change', ev => { if (!domains[ev.target.value] || !team(ev.target.value)) return;
-    const kept = [...document.querySelectorAll('#critBox [data-crit]')].map(e => [e.id, e.value]).filter(x => x[1]); paintForm(ev.target.value, null);
-    for (const [k, v] of kept) { const e = document.getElementById(k); if (!e) continue; e.value = v; if (e.tagName === 'SELECT' && e.value !== v) e.value = ''; }   // ce qui était déjà rempli reste rempli
-  });
+  /* Ce qui est saisi dans les critères, tel quel */
+  function critValues() {
+    const o = {}; document.querySelectorAll('#critBox [data-crit]').forEach(e => { if (e.value) o[e.dataset.crit] = e.value; });
+    document.querySelectorAll('#critBox [data-critm]:checked').forEach(e => { (o[e.dataset.critm] = o[e.dataset.critm] || []).push(e.value); }); return o;
+  }
+  $('#fDomain').addEventListener('change', ev => { if (isProj(ev.target.value)) paintForm(ev.target.value, null, critValues()); });   // ce qui était déjà rempli reste rempli
   /* Numéro et surface de la parcelle sous le point choisi */
   $('#critBox').addEventListener('click', async ev => {
     const b = ev.target.closest('#cadFill'); if (!b) return; if (!pickedLatLng) return void toast('Choisis d’abord l’endroit sur la carte.', 'info');
@@ -708,31 +876,30 @@
     try { const [p, z] = await Promise.all([geo.parcel(at.lat, at.lng), plu]); if (!p) return void toast(z ? `Zone ${z.name}. Pas de parcelle à cet endroit (rue ou domaine public).` : 'Pas de parcelle à cet endroit (rue ou domaine public).', 'info'); $('#c_parcelle').value = p.ref; if ($('#c_surf_parcelle') && p.surface) $('#c_surf_parcelle').value = p.surface; toast(`Parcelle ${p.ref} : ${p.surface.toLocaleString('fr-FR')} m²${z ? `, zone ${z.name}` : ''}.`); }
     catch (e) { toast(e.message, 'error'); } finally { b.disabled = false; }
   });
-  function openForm(r) {
+  function openForm(r, { domain, at } = {}) {
     tools.stop(); drawing = false;
     editingId = r ? r.id : null; pending = null;
-    $('#form').reset(); $('#formErr').textContent = '';
-    paintForm(r ? r.domain : curDomain(), r);
+    $('#form').reset(); $('#formErr').textContent = ''; pickedIcon = r ? r.icon : null; picks = r ? r.points.map(x => ({ ...x })) : []; pickedSketch = r ? r.sketch : [];
+    paintForm(r ? r.domain : domain || curDomain(), r);
     $('#formTitle').textContent = r ? (r.domain === 'voirie' ? 'Modifier le signalement' : 'Modifier la fiche') : domains[formDomain].add;
-    critOnly = !!r && !canEdit(r); $('#dlgForm').classList.toggle('crit-only', critOnly); if (critOnly) $('#formTitle').textContent = 'Critères : ' + r.title;
-    $('#formLead').textContent = r ? (r.hidden ? 'La fiche n’est pas encore visible par tout le monde.' : team(r.domain) ? 'Les personnes invitées voient les modifications tout de suite.' : critOnly && r.domain === 'prive' ? 'Ces critères restent réservés à l’équipe.' : 'Les modifications sont visibles tout de suite.') : { voirie: 'Pas besoin de compte. Ton signalement est visible tout de suite par tout le monde.', muni: 'La fiche est visible tout de suite par tout le monde.', prive: isTeamUser() ? 'La fiche est visible tout de suite par tout le monde. Les critères restent réservés à l’équipe.' : 'La fiche concerne le bien de quelqu’un : elle sera visible après l’accord d’un administrateur.' }[formDomain] || 'Seules les personnes invitées voient les projets.';
+    $('#formLead').textContent = `Onglet « ${tabs[tabOf(formDomain)].label} ». ` + (r && r.hidden ? 'Cette fiche est masquée.' : 'Visible tout de suite par les personnes qui ont accès à cet onglet.');
     $('#formSubmit').textContent = r ? 'Enregistrer' : 'Envoyer';
     if (r) {
       $('#fTitle').value = r.title; $('#fCat').value = r.category; $('#fSev').value = String(r.severity);
       $('#fPlace').value = r.place; $('#fDesc').value = r.description; pickedLatLng = L.latLng(r.lat, r.lng); pickedGeom = r.geom;
       pickedAddress = r.address || null; geoKey = pickedLatLng.lat.toFixed(6) + ',' + pickedLatLng.lng.toFixed(6);
-    } else { pickedLatLng = null; pickedGeom = null; pickedAddress = null; geoKey = ''; }
-    autoPlace = '';
+    } else { pickedLatLng = at ? L.latLng(at.lat, at.lng) : null; pickedGeom = null; pickedAddress = null; geoKey = ''; }
+    autoPlace = ''; paintIcons(); paintSketch();
     clearPhoto(); keptPhotos = r ? r.photos.map(p => ({ ...p })) : []; drawPhotos();
-    showPicked(); formDirty = false; openedAt = Date.now(); $('#dlgForm').showModal(); $('#formTitle').focus();       // le titre, pas un champ : le clavier du téléphone ne cache pas la photo et la position
+    showPicked(); formDirty = false; $('#dlgForm').showModal(); $('#formTitle').focus();       // le titre, pas un champ : le clavier du téléphone ne cache pas la photo et la position
   }
-  $('#btnAdd').addEventListener('click', () => openForm(null));
+  $('#btnAdd').addEventListener('click', () => addFiche());
   /* Fermer avec une saisie en cours : on demande d'abord, pour ne pas tout perdre sur une touche Échap */
   let formDirty = false;
-  ['input', 'change'].forEach(t => $('#form').addEventListener(t, () => { formDirty = true; }));
+  ['input', 'change'].forEach(t => $('#form').addEventListener(t, ev => { if (ev.target.id !== 'fPhoto') formDirty = true; }));
   async function leaveForm() {
-    if (busy) return; const geomTouched = editingId ? false : !!pickedLatLng;
-    if (!formDirty && !newPhotos.length && !geomTouched) return $('#dlgForm').close();
+    if (busy) return;
+    if (!formDirty && !newPhotos.length) return $('#dlgForm').close();
     if (await ask({ title: 'Quitter sans enregistrer ?', text: 'Ce que tu as saisi sera perdu.', tone: 'warn', ok: 'Quitter', cancel: 'Continuer' })) $('#dlgForm').close();
   }
   $('#dlgForm').addEventListener('cancel', ev => { if (ev.target !== $('#dlgForm')) return; ev.preventDefault(); leaveForm(); });
@@ -773,46 +940,43 @@
     finally { if (job === photoJob) { photoBusy = false; $('#formErr').textContent = notes.join(' '); drawPhotos(); } }
   });
 
-  let critOnly = false;                                                  // un invité peut remplir les critères d'une fiche sans pouvoir changer le reste
-  let formDetails = null;                                                // critères saisis, ou null si la personne n'y a pas accès
+  let formDetails = null;                                                // critères saisis, ou null si cet onglet n'en a pas
   async function persist(data) {
     const blobs = newPhotos.map(p => p.blob), wasEdit = !!editingId;
     const removed = wasEdit ? (reports.find(x => x.id === editingId)?.photos || []).filter(p => !keptPhotos.some(k => k.id === p.id)).map(p => p.id) : [];
     let r = wasEdit ? await api.updateReport(editingId, data) : await api.createReport(data);
-    replace(r); if (!wasEdit) { myIds.add(r.id); if (!team(r.domain)) myVotes.set(r.id, 1); if (tab === 'projets' && sub && sub !== r.domain) sub = ''; }
+    replace(r); if (!wasEdit) { myIds.add(r.id); if (votes(r.domain)) myVotes.set(r.id, 1); if (tab === 'projets' && sub && sub !== r.domain) sub = ''; }
     const crit = formDetails, had = sheets.get(r.id);
     if (crit && (Object.keys(crit).length || (had && had.details))) {
       try { await api.saveDetails(r.id, crit); } catch (e) { editingId = r.id; $('#dlgDup').close(); render(); throw new Error('La fiche est enregistrée, mais pas les critères. Touche encore « ' + $('#formSubmit').textContent + ' » pour réessayer.'); }   // rien n'est perdu : le formulaire reste ouvert
     }
     sheets.delete(r.id);
-    if (!wasEdit && !visible().some(x => x.id === r.id)) { filter.cats.clear(); filter.sev = null; filter.q = ''; $('#search').value = ''; renderChips(); }   // un filtre cacherait le nouveau signalement
+    if (!wasEdit && !visible().some(x => x.id === r.id)) { clearFilters(); renderChips(); }   // un filtre cacherait le nouveau signalement
     closeAll();
-    let msg = (wasEdit ? 'Modifications enregistrées.' : r.hidden ? 'Merci ! La fiche sera visible après l’accord d’un administrateur.' : r.domain === 'voirie' ? 'Merci ! Ton signalement est en ligne.' : 'Fiche enregistrée.'), failed = 0;
+    let msg = (wasEdit ? 'Modifications enregistrées.' : r.domain === 'voirie' ? 'Merci ! Ton signalement est enregistré.' : 'Fiche enregistrée.'), failed = 0;
     for (const id of removed) { try { r = await api.removePhoto(r.id, id); replace(r); } catch { failed++; } }   // les photos sont traitées après : un échec ne perd pas le signalement
     for (const blob of blobs) { try { r = await api.addPhoto(r.id, await api.uploadPhoto(blob)); replace(r); } catch (e) { failed++; } }
-    if (blobs.length && failed < blobs.length && !isAdmin() && !team(r.domain) && !r.hidden) msg += blobs.length > 1 ? ' Les images seront visibles après validation.' : ' L’image sera visible après validation.';
     if (failed) msg += ` ${failed} image${failed > 1 ? 's n’ont' : ' n’a'} pas pu être envoyée${failed > 1 ? 's' : ''} ou retirée${failed > 1 ? 's' : ''}.`;
     toast(msg); select(r.id);
   }
-  const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); clearPhoto(); pickedLatLng = null; pickedGeom = null; showPicked(); };
+  const closeAll = () => { $('#dlgDup').close(); $('#dlgForm').close(); clearPhoto(); pickedLatLng = null; pickedGeom = null; picks = []; pickedSketch = []; showPicked(); };
 
   $('#form').addEventListener('submit', ev => {
     ev.preventDefault();
     const fd = new FormData(ev.target), err = $('#formErr'); err.textContent = '';
     if (fd.get('website')) return;                                                // piège anti-robots
     if (photoBusy) { err.textContent = 'Tes fichiers sont en cours de préparation…'; return; }
-    if (!editingId && Date.now() - openedAt < 3000) { err.textContent = 'Un instant… réessaie dans quelques secondes.'; return; }
     const v = model.validate({
-      domain: formDomain, geom: pickedGeom,
+      domain: formDomain, geom: pickedGeom, icon: pickedIcon, points: picks, sketch: domains[formDomain].sketch ? pickedSketch : [],
+      project: $('#fProjBox').hidden ? (reports.find(x => x.id === editingId) || {}).project : $('#fProject').value,
       title: fd.get('title'), category: fd.get('category'), severity: fd.get('severity'), place: fd.get('place'),
       description: fd.get('description'), lat: pickedLatLng && pickedLatLng.lat, lng: pickedLatLng && pickedLatLng.lng
     });
     if (v.error) { err.textContent = v.error; return; }
-    const boxes = [...document.querySelectorAll('#critBox [data-crit]')], cr = boxes.length ? model.details(formDomain, Object.fromEntries(boxes.map(b => [b.dataset.crit, b.value])), true) : null;
+    const cr = criteria[formDomain] ? model.details(formDomain, critValues(), true) : null;
     if (cr && cr.error) { err.textContent = cr.error; return; } formDetails = cr ? cr.data : null;
-    if (critOnly) return void guarded(async () => { const id = editingId; await api.saveDetails(id, formDetails || {}); sheets.delete(id); closeAll(); toast('Critères enregistrés.'); select(id, false); });
     guarded(async () => {
-      const [dups] = await Promise.all([editingId || team(formDomain) ? [] : api.nearby(v.data.lat, v.data.lng, config.DUP_RADIUS_M, formDomain), addrJob]);   // on laisse l'adresse finir d'arriver
+      const [dups] = await Promise.all([editingId || !votes(formDomain) ? [] : api.nearby(v.data.lat, v.data.lng, config.DUP_RADIUS_M, formDomain), addrJob]);   // on laisse l'adresse finir d'arriver
       const ad = model.text(pickedAddress, 'address'); v.data.address = ad.ok ? ad.value || null : null;
       if (!editingId) {                                                            // doublon ? on prévient d'abord
         if (dups.length) { pending = v.data; return showDup(dups); }
@@ -851,26 +1015,25 @@
     b.addEventListener('mousedown', ev => ev.preventDefault());            // le champ garde le curseur (et le clavier du téléphone reste ouvert)
     b.addEventListener('click', () => show(inp.type === 'password'));
     inp.form.addEventListener('submit', () => show(false));                // toujours remasqué à l'envoi…
-    inp.closest('dialog').addEventListener('close', () => show(false));    // …et à la fermeture de la fenêtre
+    const dlg = inp.closest('dialog'); if (dlg) dlg.addEventListener('close', () => show(false));    // …et à la fermeture de la fenêtre
   });
 
-  /* ========= Compte (facultatif) ========= */
+  /* ========= Compte ========= */
   const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
   function paintAccount() {
     user = api.user();
-    $('#accGuest').hidden = !user.anonymous; $('#accUser').hidden = user.anonymous;
-    if (!user.anonymous) {
-      $('#accInfo').textContent = `Connecté : ${user.email || ''}${user.role === 'admin' ? ' · administrateur' : ''}`;
-      $('#btnAdminFromAcc').hidden = !isAdmin();
-    }
-    $('#accData').hidden = !user.id;                                       // rien à exporter ni effacer tant qu'aucune session n'existe
-    $('#btnDeleteMe').textContent = user.anonymous ? 'Effacer mes données de visiteur' : 'Supprimer mon compte';
+    $('#accInfo').textContent = `Connecté : ${user.email || ''}${isAdmin() ? ' · administrateur' : ''}`; $('#myName').value = user.name || '';
+    $('#btnAdminFromAcc').hidden = !isAdmin(); $('#accData').hidden = !user.id; $('#btnDeleteMe').textContent = 'Supprimer mon compte';
   }
   function setTab(login) {
     $('#signupForm').hidden = login; $('#signupCodeForm').hidden = true; $('#loginForm').hidden = !login;
     $('#tabSignup').setAttribute('aria-pressed', String(!login)); $('#tabLogin').setAttribute('aria-pressed', String(login));
   }
-  $('#btnAccount').addEventListener('click', () => { paintAccount(); setTab(false); $('#accErr').textContent = ''; $('#signupErr').textContent = ''; $('#loginErr').textContent = ''; $('#dlgAccount').showModal(); });
+  $('#btnAccount').addEventListener('click', () => { paintAccount(); $('#accErr').textContent = ''; $('#dlgAccount').showModal(); $('#accTitle').focus(); });
+  $('#nameForm').addEventListener('submit', ev => {
+    ev.preventDefault(); const n = model.text($('#myName').value, 'place'); if (!n.ok || n.value.length < 2 || n.value.length > 40) return void ($('#accErr').textContent = 'Nom : 2 à 40 caractères, sans < ni >.');
+    $('#accErr').textContent = ''; guarded(async () => { await api.setName(n.value); user = api.user(); toast('Nom enregistré.'); });
+  });
   $('#tabSignup').addEventListener('click', () => setTab(false));
   $('#tabLogin').addEventListener('click', () => setTab(true));
 
@@ -880,10 +1043,10 @@
     if (!EMAIL.test(email)) return void (err.textContent = 'Adresse e-mail invalide.');
     if (pw.length < 10) return void (err.textContent = 'Mot de passe : 10 caractères minimum.');
     if (pw.toLowerCase() === email.toLowerCase()) return void (err.textContent = 'Le mot de passe ne doit pas être ton e-mail.');
-    if ($('#sName').value.trim() && (!nm.ok || nm.value.length < 2)) return void (err.textContent = 'Pseudo invalide (2 à 40 caractères, sans < ni >).');
+    if (!nm.ok || nm.value.length < 2) return void (err.textContent = 'Écris ton prénom et ton nom (2 à 40 caractères, sans < ni >).');
     if (!$('#sTerms').checked) return void (err.textContent = 'Coche la case pour accepter les conditions et la politique de confidentialité.');
     guarded(async () => {
-      const r = await api.signUp({ email, password: pw, displayName: nm.ok ? nm.value.slice(0, 40) : '' });
+      const r = await api.signUp({ email, password: pw, displayName: nm.value.slice(0, 40) });
       $('#sPass').value = '';
       if (r.needsConfirmation) {                       // on reste dans la fenêtre : saisie du code reçu par e-mail
         $('#scTxt').textContent = `Presque fini ! Un code vient d’être envoyé à ${r.email} (regarde aussi tes spams). Saisis-le pour activer ton compte.`;
@@ -891,30 +1054,30 @@
         $('#signupForm').hidden = true; $('#signupCodeForm').hidden = false; $('#scCode').focus();
         return;
       }
-      $('#dlgAccount').close(); await loadAll(); toast('Compte créé.');
+      await loadAll(); if (api.user().member) toast('Compte créé.');
     }, 'Création impossible.').then(() => { if (busy === false) { /* erreurs déjà affichées par toast */ } });
   });
 
   $('#signupCodeForm').addEventListener('submit', async ev => {
     ev.preventDefault();
-    try { await api.confirmSignup($('#scCode').value.trim()); $('#dlgAccount').close(); await loadAll(); toast('Compte activé, bienvenue !'); }
+    try { await api.confirmSignup($('#scCode').value.trim()); await loadAll(); setTab(true); if (api.user().member) toast('Compte activé, bienvenue !'); }
     catch (e) { $('#scErr').textContent = (e && e.message) || 'Code incorrect ou expiré.'; }
   });
-  $('#scLater').addEventListener('click', async () => { $('#dlgAccount').close(); await loadAll(); toast('Tu pourras aussi activer ton compte avec le bouton du mail.', 'info'); });
+  $('#scLater').addEventListener('click', () => { setTab(true); toast('Tu pourras aussi activer ton compte avec le bouton du mail.', 'info'); });
 
   $('#loginForm').addEventListener('submit', ev => {
     ev.preventDefault(); const err = $('#loginErr'); err.textContent = '';
     const email = $('#lEmail').value.trim(), pw = $('#lPass').value;
     if (!EMAIL.test(email) || !pw) return void (err.textContent = 'Renseigne ton e-mail et ton mot de passe.');
-    guarded(async () => { await api.signIn({ email, password: pw }); $('#lPass').value = ''; $('#dlgAccount').close(); await loadAll(); toast('Connecté.'); });
+    guarded(async () => { await api.signIn({ email, password: pw }); $('#lPass').value = ''; await loadAll(); });
   });
   $('#btnForgot').addEventListener('click', () => {
     const email = $('#lEmail').value.trim(); if (!EMAIL.test(email)) return void ($('#loginErr').textContent = 'Écris ton e-mail ci-dessus d’abord.');
     guarded(async () => { await api.resetPassword(email); toast('Si un compte existe, un e-mail vient d’être envoyé.'); });
   });
-  $('#btnLogout').addEventListener('click', () => guarded(async () => { await api.signOut(); $('#dlgAccount').close(); filter.mine = false; renderChips(); await loadAll(); toast('Déconnecté.'); }));
+  $('#btnLogout').addEventListener('click', () => guarded(async () => { await api.signOut(); $('#dlgAccount').close(); setHash(null); showTab('accueil'); setTab(true); await loadAll(); toast('Déconnecté.'); }));
   $('#btnMine').addEventListener('click', () => {
-    const has = r => myIds.has(r.id) && !team(r.domain); if (tab === 'projets' || !reports.some(r => inTab(r) && has(r))) { const first = reports.find(has); showTab(first ? first.domain : 'voirie'); }   // on va dans l'onglet où il y en a
+    showTab('accueil');
     filter.mine = true; renderChips(); render(); $('#dlgAccount').close(); showList(); });
 
   $('#newPassForm').addEventListener('submit', ev => {
@@ -924,7 +1087,7 @@
   });
   api.onAuthChange(ev => { if (ev === 'PASSWORD_RECOVERY') { $('#npErr').textContent = ''; $('#dlgNewPass').showModal(); return; }
     if (starting) return;                                                  // le premier chargement est déjà en route
-    const u = api.user(), same = u.id && ['id', 'anonymous', 'email', 'role'].every(k => u[k] === lastWho[k]);
+    const u = api.user(), same = u.id && ['id', 'email', 'role', 'member'].every(k => u[k] === lastWho[k]);
     if (ev === 'SIGNED_IN' && same && Date.now() - lastStart < 60e3) return;   // simple retour sur l'onglet, données fraîches : inutile de tout recharger
     loadAll().catch(() => {});
   });
@@ -996,9 +1159,9 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000); toast('Fichier téléchargé.');
   }));
   $('#btnDeleteMe').addEventListener('click', () => guarded(async () => {
-    const r = await ask({ title: user.anonymous ? 'Effacer les données de ce navigateur ?' : 'Supprimer ton compte ?', text: (user.anonymous ? 'Ta session et tes votes seront effacés.' : 'Ton compte et toutes tes données personnelles seront effacés.') + ' Que faire de tes signalements publiés ?', tone: 'danger', ok: 'Tout supprimer, signalements compris', extra: 'Garder mes signalements (anonymes)', cancel: 'Annuler' });
+    const r = await ask({ title: 'Supprimer ton compte ?', text: 'Ton compte et tes données personnelles seront effacés. Tes fiches et tes commentaires restent à la commune, sans ton nom. Que faire de tes signalements de voirie ?', tone: 'danger', ok: 'Tout supprimer, signalements de voirie compris', extra: 'Garder mes signalements (sans mon nom)', cancel: 'Annuler' });
     if (!r) return; const withReports = r === true;
-    await api.deleteAccount(withReports); $('#dlgAccount').close(); filter.mine = false; renderChips(); await loadAll(); toast('Tes données ont été effacées.');
+    await api.deleteAccount(withReports); $('#dlgAccount').close(); setHash(null); showTab('accueil'); setTab(true); await loadAll(); toast('Tes données ont été effacées.');
   }));
 
 
@@ -1042,23 +1205,23 @@
     resolved: ['Réparées', r => !r.hidden && r.status === 'resolved'], hidden: ['Masquées', r => r.hidden]
   };
   const rowParts = r => {
-    const dom = domains[r.domain], alt = `Photo de « ${esc(r.title)} »`;
+    const d = domains[r.domain], alt = `Photo de « ${esc(r.title)} »`;
     return {
-      thumbs: r.photos.map(ph => ph.url ? `<span class="athumb${ph.approved ? '' : ' pend'}" title="${ph.approved ? 'Photo validée' : 'Photo en attente de validation'}"><img class="photo" src="${esc(ph.url)}" alt="${alt}" referrerpolicy="no-referrer" loading="lazy">${ph.approved ? '' : '<i>en attente</i>'}</span>` : '').join(''),
-      state: [r.status === 'progress' ? `<span class="state-tag prog">${progWord(r)}</span>` : '', r.hidden ? `<span class="state-tag${waiting(r) ? ' warn' : ''}">${waiting(r) ? 'En attente de ton accord' : 'Masqué'}</span>` : '', r.status === 'resolved' && r.resolvedBy === 'votes' ? '<span class="state-tag warn">Réparé d’après les votes : à vérifier</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''} d’abus</span>` : ''].join(''),
+      thumbs: r.photos.map(ph => `<span class="athumb"><img class="photo" src="${esc(ph.url)}" alt="${alt}" referrerpolicy="no-referrer" loading="lazy"></span>`).join(''),
+      state: [r.status === 'progress' ? `<span class="state-tag prog">${progWord(r)}</span>` : '', r.hidden ? '<span class="state-tag">Masquée</span>' : '', r.status === 'resolved' && r.resolvedBy === 'votes' ? '<span class="state-tag warn">Réparé d’après les votes : à vérifier</span>' : '', r.flags ? `<span class="state-tag warn">⚠ ${Number(r.flags)} alerte${r.flags > 1 ? 's' : ''}</span>` : ''].join(''),
       where: `${esc(r.place)}${r.address && r.address.toLowerCase() !== r.place.toLowerCase() ? ' — ' + esc(r.address) : ''}`,
-      extra: `${team(r.domain) ? '' : ` · ${Number(r.up)}&nbsp;👍 ${Number(r.down)}&nbsp;👎`}${r.status === 'resolved' && r.domain === 'voirie' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}`,
+      extra: `${!votes(r.domain) ? '' : ` · ${Number(r.up)}&nbsp;👍 ${Number(r.down)}&nbsp;👎`}${r.status === 'resolved' && r.domain === 'voirie' ? ` · suppression auto dans ${purgeIn(r)} h` : ''}`,
       desc: r.description ? `<p class="ai-desc">${esc(r.description)}</p>` : '<p class="ai-desc none">Pas de description.</p>',
-      btns: `<div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">${r.domain === 'prive' && !r.flags ? 'Accepter' : 'Réafficher'}</button>`
-      : `${r.status === 'resolved' ? '' : statusBtn(r, 'data-adm', ` data-id="${esc(r.id)}"`)}<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : esc(dom.done)}</button>${team(r.domain) ? '' : `<button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>`}${r.flags ? `<button class="btn small" type="button" data-adm="clear" data-id="${esc(r.id)}">Rien d’abusif</button>` : ''}`}
+      btns: `<div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button>${r.hidden ? `<button class="btn small primary" type="button" data-adm="unhide" data-id="${esc(r.id)}">Réafficher</button>`
+      : `${d.noStatus ? '' : `${r.status === 'resolved' ? '' : statusBtn(r, 'data-adm', ` data-id="${esc(r.id)}"`)}<button class="btn small" type="button" data-adm="${r.status === 'resolved' ? 'reopen' : 'resolve'}" data-id="${esc(r.id)}">${r.status === 'resolved' ? 'Rouvrir' : esc(d.done)}</button>`}<button class="btn small" type="button" data-adm="hide" data-id="${esc(r.id)}">Masquer</button>${r.flags ? `<button class="btn small" type="button" data-adm="clear" data-id="${esc(r.id)}">Rien d’anormal</button>` : ''}`}
       <button class="btn small danger" type="button" data-adm="delete" data-id="${esc(r.id)}">Supprimer</button></div>`
     };
   };
   /* Carte complète : pour « À traiter », où il faut tout voir pour décider */
   const repRow = r => {
-    const c = catOf(r), dom = domains[r.domain], x = rowParts(r);
+    const x = rowParts(r);
     return `<div class="admin-item ${catClass(r)}"><div class="ai-top"><div class="ai-main">
-        <div class="tag-row"><span class="tag"><i></i>${r.domain === 'voirie' ? '' : esc(dom.long) + ' · '}${esc(c.label)}</span>${sevTag({ ...r, hidden: false })}${x.state}</div>
+        <div class="tag-row"><span class="tag"><i></i>${esc(domains[r.domain].long)} · ${esc(catOf(r).label)}</span>${sevTag({ ...r, hidden: false })}${x.state}</div>
         <b class="ai-title">${esc(r.title)}</b>
         <span class="meta2">📍 ${x.where} · ${esc(ago(r.createdAt))}${x.extra}</span>
         ${x.desc}
@@ -1070,9 +1233,9 @@
     const x = rowParts(r), first = r.photos.find(p => p.url);
     return `<details class="adm-row ${catClass(r)}" data-id="${esc(r.id)}"${r.id === admOpen ? ' open' : ''}><summary>
         ${first ? `<img class="mini" src="${esc(first.url)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : '<span class="mini none"><i></i></span>'}
-        <span class="ar-main"><b>${esc(r.title)}</b><span class="meta2"><span class="ar-cat">${esc(catOf(r).label)} · </span>${esc(r.place)} · ${esc(ago(r.createdAt))}</span><span class="ar-state${x.state ? '' : ' solo'}">${sevTag({ ...r, hidden: false }).replace('class="', 'class="on-tel ')}${x.state}</span></span>
+        <span class="ar-main"><b>${esc(r.title)}</b><span class="meta2"><span class="ar-cat">${esc(kind(r))} · </span>${esc(r.place)} · ${esc(ago(r.createdAt))}</span><span class="ar-state${x.state ? '' : ' solo'}">${sevTag({ ...r, hidden: false }).replace('class="', 'class="on-tel ')}${x.state}</span></span>
         ${sevTag({ ...r, hidden: false }).replace('class="', 'class="on-pc ')}<svg class="ico chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></summary>
-      <div class="ar-body"><span class="meta2"><span class="on-tel">${esc(catOf(r).label)}<br></span>📍 ${x.where}${x.extra}</span>${x.desc}${x.thumbs ? `<div class="ar-photos">${x.thumbs}</div>` : ''}${x.btns}</div></details>`;
+      <div class="ar-body"><span class="meta2"><span class="on-tel">${esc(kind(r))}<br></span>📍 ${x.where}${x.extra}</span>${x.desc}${x.thumbs ? `<div class="ar-photos">${x.thumbs}</div>` : ''}${x.btns}</div></details>`;
   };
   /* Statistiques : calculées dans le navigateur de l'admin à partir des signalements qu'il peut voir. */
   function renderStats() {
@@ -1082,52 +1245,68 @@
     const avg = lags.length ? (lags.reduce((a, b) => a + b, 0) / lags.length) : null;
     const kpi = (n, l) => `<div class="kpi"><b>${esc(n)}</b><span>${esc(l)}</span></div>`;
     const bars = (rows, max, cls) => rows.map(([l, n, c]) => `<div class="bar-row"><span>${esc(l)}</span><progress class="bar ${esc(c || cls || '')}" max="${Math.max(1, max)}" value="${n}"></progress><b>${n}</b></div>`).join('');
-    const byCat = Object.entries(domains[curDomain()].cats).map(([k, c]) => [c.label, open.filter(r => r.category === k).length, 'cat-' + tone(curDomain(), k)]);
-    const bySev = Object.keys(severities).map(k => [sevOf(curDomain(), k).label, open.filter(r => r.severity === Number(k)).length, 'sevbar-' + Number(k)]);
+    const d = dom(), byCat = tab === 'accueil' ? myTabs().filter(k => k !== 'accueil').map(k => [tabs[k].short || tabs[k].label, open.filter(r => tabs[k].domains.includes(r.domain)).length, 'cat-' + tabs[k].tone]) : Object.entries(d.cats).map(([k, c]) => [c.label, open.filter(r => r.category === k).length, 'cat-' + tone(curDomain(), k)]);
+    const bySev = Object.keys(severities).map(k => [sevOf(tab === 'accueil' ? '' : curDomain(), k).label, open.filter(r => r.severity === Number(k)).length, 'sevbar-' + Number(k)]);
     const streets = new Map(); open.forEach(r => { const k = r.place.toLowerCase(), s = streets.get(k) || [r.place, 0]; s[1]++; streets.set(k, s); });
     const top = [...streets.values()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l, n]) => [l, n, 'cat-autre']);
     const best = open.slice().sort((a, b) => (b.up - b.down) - (a.up - a.down)).slice(0, 3);
     const pl = (n, w) => w + (n > 1 ? 's' : ''), masked = all.filter(r => r.hidden).length;
-    $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, prog ? `${pl(open.length, 'ouvert')}, dont ${prog} ${voirie ? 'pris en charge' : 'en cours'}` : pl(open.length, 'ouvert'))}${kpi(done.length, voirie ? pl(done.length, 'réparé') + ' (dernières 24 h)' : pl(done.length, tab === 'projets' ? 'terminé' : 'réglé'))}${kpi(masked, pl(masked, 'masqué'))}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', voirie ? 'délai moyen avant réparé' : 'durée moyenne')}</div>
-      <h4>Ouverts par type</h4>${bars(byCat, Math.max(...byCat.map(x => x[1])))}
-      <h4>Ouverts par ${esc(domains[curDomain()].sevLabel.toLowerCase())}</h4>${bars(bySev, Math.max(...bySev.map(x => x[1])))}
+    $('#adminStats').innerHTML = `<div class="kpis">${kpi(open.length, prog ? `${pl(open.length, 'ouvert')}, dont ${prog} ${voirie ? 'pris en charge' : 'en cours'}` : pl(open.length, 'ouvert'))}${kpi(done.length, voirie ? pl(done.length, 'réparé') + ' (dernières 24 h)' : pl(done.length, d.done.toLowerCase()))}${kpi(masked, pl(masked, 'masqué'))}${kpi(since(7), 'nouveaux (7 j)')}${kpi(since(30), 'nouveaux (30 j)')}${kpi(avg == null ? '–' : (avg < 1 ? '< 1' : Math.round(avg)) + ' j', voirie ? 'délai moyen avant réparé' : 'durée moyenne')}</div>
+      <h4>Ouverts par ${tab === 'accueil' ? 'onglet' : 'type'}</h4>${bars(byCat, Math.max(...byCat.map(x => x[1])))}
+      <h4>Ouverts par ${esc(d.sevLabel.toLowerCase())}</h4>${bars(bySev, Math.max(...bySev.map(x => x[1])))}
       <h4>${voirie ? 'Rues et lieux les plus touchés' : 'Lieux avec le plus de fiches'}</h4>${top.length ? bars(top, top[0][1]) : '<span class="hint">Pas encore de données.</span>'}
-      ${tab === 'projets' ? '' : `<h4>Les plus confirmés</h4>${best.length ? best.map(r => `<div class="bar-row"><span>${esc(r.title)}</span><span class="hint">${esc(r.place)}</span><b>${r.up - r.down}</b></div>`).join('') : '<span class="hint">Pas encore de données.</span>'}`}`;
+      ${!tabs[tab].domains.every(votes) ? '' : `<h4>Les plus confirmés</h4>${best.length ? best.map(r => `<div class="bar-row"><span>${esc(r.title)}</span><span class="hint">${esc(r.place)}</span><b>${r.up - r.down}</b></div>`).join('') : '<span class="hint">Pas encore de données.</span>'}`}`;
   }
   $('#btnPrint').addEventListener('click', () => {
     const open = reports.filter(r => inAdm(r) && !r.hidden && r.status !== 'resolved').sort(byPriority);
-    $('#printSheet').innerHTML = `<h1>Pithiviers · ${esc(tabs[tab].label)}</h1><p>Liste du ${esc(new Date().toLocaleDateString('fr-FR'))} — ${plural(open.length, 'fiche')}</p>
-      <table><thead><tr><th>${esc(domains[curDomain()].sevLabel)}</th><th>Type</th><th>Fiche</th><th>Lieu</th>${tab === 'projets' ? '' : '<th>Avis</th>'}<th>Créée</th></tr></thead><tbody>${open.map(r =>
-      `<tr><td>${esc(sevOf(r.domain, r.severity).label)}</td><td>${esc(catOf(r).label)}</td><td><b>${esc(r.title)}</b>${r.status === 'progress' ? ` (${progWord(r).toLowerCase()})` : ''}${r.description ? '<br>' + esc(r.description) : ''}</td><td>${esc(r.place)}${r.address ? '<br>' + esc(r.address) : ''}<br><small>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</small></td>${tab === 'projets' ? '' : `<td>+${r.up} / −${r.down}</td>`}<td>${esc(ago(r.createdAt))}</td></tr>`).join('')}</tbody></table>`;
+    $('#printSheet').innerHTML = `<h1>${esc(config.NAME)} · ${esc(tab === 'accueil' ? 'Toutes les fiches' : tabs[tab].label)}</h1><p>Liste du ${esc(new Date().toLocaleDateString('fr-FR'))} — ${plural(open.length, 'fiche')}</p>
+      <table><thead><tr><th>${esc(dom().sevLabel)}</th><th>Type</th><th>Fiche</th><th>Lieu</th>${tabs[tab].domains.every(votes) ? '<th>Avis</th>' : ''}<th>Créée</th></tr></thead><tbody>${open.map(r =>
+      `<tr><td>${esc(sevOf(r.domain, r.severity).label)}</td><td>${esc(kind(r))}</td><td><b>${esc(r.title)}</b>${r.status === 'progress' ? ` (${progWord(r).toLowerCase()})` : ''}${r.description ? '<br>' + esc(r.description) : ''}</td><td>${esc(r.place)}${r.address ? '<br>' + esc(r.address) : ''}<br><small>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</small></td>${tabs[tab].domains.every(votes) ? `<td>+${r.up} / −${r.down}</td>` : ''}<td>${esc(ago(r.createdAt))}</td></tr>`).join('')}</tbody></table>`;
     document.body.classList.add('printing'); $('#dlgAdmin').close();
     setTimeout(() => { window.print(); }, 50);
   });
   addEventListener('afterprint', () => { document.body.classList.remove('printing'); $('#printSheet').innerHTML = ''; });
   $('#btnCsv').addEventListener('click', () => {
-    const head = ['id', 'onglet', 'titre', 'type', 'gravite', 'lieu', 'adresse', 'description', 'latitude', 'longitude', 'avis_confirmes', 'avis_infirmes', 'abus', 'statut', 'masque', 'photo', 'cree_le'];
-    const rows = reports.map(r => [r.id, domains[r.domain].long, r.title, catOf(r).label, sevOf(r.domain, r.severity).label, r.place, r.address, r.description, r.lat, r.lng, r.up, r.down, r.flags, output.status({ ...r, hidden: false }).toLowerCase(), r.hidden ? 'oui' : 'non', r.photos.length ? `${r.photos.filter(p => p.approved).length} validée(s), ${r.photos.filter(p => !p.approved).length} en attente` : 'non', r.createdAt]);
-    docs.save(output.csv([head, ...rows]), 'signalements-pithiviers.csv');
+    const head = ['id', 'onglet', 'titre', 'type', 'gravite', 'lieu', 'adresse', 'description', 'latitude', 'longitude', 'avis_confirmes', 'avis_infirmes', 'abus', 'statut', 'masque', 'photos', 'cree_le'];
+    const rows = reports.map(r => [r.id, domains[r.domain].long, r.title, catOf(r).label, sevOf(r.domain, r.severity).label, r.place, r.address, r.description, r.lat, r.lng, r.up, r.down, r.flags, output.status({ ...r, hidden: false }).toLowerCase(), r.hidden ? 'oui' : 'non', r.photos.length, r.createdAt]);
+    docs.save(output.csv([head, ...rows]), 'fiches-pithiviers.csv');
   });
 
-  /* Personnes invitées dans l'onglet « Projets » */
-  async function renderAccess() {
-    try {
-      const list = await api.listAccess();
-      $('#adminAccess').innerHTML = list.length ? list.filter(a => EMAIL.test(a.email)).map(a => `<div class="admin-item"><div><b>${esc(a.email)}</b><span class="meta2">${a.can_edit ? 'Voit et modifie les projets' : 'Voit les projets, sans les modifier'}</span></div>
-        <div class="btns"><select data-access="${esc(a.email)}" aria-label="Droits de ${esc(a.email)}"><option value="0"${a.can_edit ? '' : ' selected'}>Lecture</option><option value="1"${a.can_edit ? ' selected' : ''}>Lecture et modification</option></select><button class="btn small" type="button" data-invite="${esc(a.email)}">Prévenir par e-mail</button><button class="btn small danger" type="button" data-unaccess="${esc(a.email)}">Retirer</button></div></div>`).join('') : '<span class="hint">Personne d’invité : seuls les administrateurs voient les projets.</span>';
-    } catch (e) { $('#adminAccess').innerHTML = `<span class="hint">${api.ready() ? esc(e.message) : 'À activer : lance « A-LANCER.sql » dans Supabase.'}</span>`; }
+  /* Personnes invitées : droits onglet par onglet, et infos sensibles */
+  const RIGHTS = Object.keys(tabs).filter(k => k !== 'accueil').map(k => [tabs[k].right, tabs[k].short || tabs[k].label]), LEVELS = ['Rien', 'Lecture', 'Modification'];
+  const lv = (r, k) => [1, 2].includes(Number((r || {})[k])) ? Number(r[k]) : 0;
+  const rightsHtml = (r, sens, who) => `<div class="rights"><div class="r-all" role="group" aria-label="Tout régler d’un coup"><span>Tout mettre en :</span>${[1, 2, 0].map(n => `<button type="button" class="linkbtn" data-rall="${n}">${LEVELS[n].toLowerCase()}</button>`).join('')}</div>
+      ${RIGHTS.map(([k, l]) => `<label><span>${esc(l)}</span><select data-right="${k}" aria-label="${esc(l + (who ? ', ' + who : ''))}">${LEVELS.map((t, n) => `<option value="${n}"${lv(r, k) === n ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}
+      <label class="check"><input type="checkbox" data-sens${sens ? ' checked' : ''}> <span><b>Voir les infos sensibles</b><small>Propriétaires, locataires, loyers, estimations, procédures</small></span></label></div>`;
+  const readRights = box => ({ rights: Object.fromEntries([...box.querySelectorAll('[data-right]')].map(e => [e.dataset.right, lv({ x: e.value }, 'x')])), sensitive: box.querySelector('[data-sens]').checked });
+  function rightsText(a) {
+    const n = RIGHTS.filter(([k]) => lv(a.rights, k) > 0).length, m = RIGHTS.filter(([k]) => lv(a.rights, k) === 2).length;
+    return (n ? `${n === RIGHTS.length ? 'Tous les onglets' : plural(n, 'onglet')}${m === n ? ' en modification' : m ? `, dont ${m} en modification` : ' en lecture'}` : 'Aucun onglet') + (a.sensitive ? ' · infos sensibles' : '');
   }
+  let access = [], accOpen = '';
+  function paintAccess() {
+    const has = new Set(admUsers.map(u => String(u.email || '').toLowerCase()));
+    $('#admAccessCount').textContent = access.length ? `(${access.length})` : '';
+    $('#adminAccess').innerHTML = access.length ? access.slice(0, admMax.access).map(a => `<details class="adm-row acc" data-mail="${esc(a.email)}"${a.email === accOpen ? ' open' : ''}><summary><span class="ar-main"><b>${esc(a.email)}</b><span class="meta2">${esc(rightsText(a))}</span></span>${admUsers.length && !has.has(a.email) ? '<span class="state-tag">Pas encore inscrit</span>' : ''}<svg class="ico chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></summary>
+        <div class="ar-body">${rightsHtml(a.rights, a.sensitive, a.email)}<div class="btns"><button class="btn small primary" type="button" data-saveacc="${esc(a.email)}">Enregistrer les droits</button><button class="btn small" type="button" data-invite="${esc(a.email)}">Prévenir par e-mail</button><button class="btn small danger" type="button" data-unaccess="${esc(a.email)}">Retirer l’accès</button></div></div></details>`).join('') + moreBtn('access', access.length)
+      : '<p class="adm-none">Personne d’invité pour le moment : seuls les administrateurs voient le site.</p>';
+  }
+  async function renderAccess() {
+    try { access = (await api.listAccess()).filter(a => EMAIL.test(a.email)); paintAccess(); }
+    catch (e) { $('#adminAccess').innerHTML = `<span class="hint">${esc(e.message)}</span>`; }
+  }
+  $('#acRights').innerHTML = rightsHtml(Object.fromEntries(RIGHTS.map(([k]) => [k, 1])), false);
   $('#accessForm').addEventListener('submit', ev => {
     ev.preventDefault(); const mail = $('#acMail').value.trim().toLowerCase(), err = $('#acErr'); err.textContent = '';
     if (!EMAIL.test(mail) || mail.length > 254) return void (err.textContent = 'Adresse e-mail invalide.');
-    guarded(async () => { await api.setAccess(mail, $('#acRight').value === '1'); $('#acMail').value = ''; await renderAccess(); toast('Accès donné. La personne doit se connecter avec cette adresse.'); });
+    if (access.some(a => a.email === mail)) { accOpen = mail; paintAccess(); return void (err.textContent = 'Cette personne est déjà invitée : change ses droits dans la liste plus bas.'); }
+    const a = readRights($('#acRights')); if (!Object.values(a.rights).some(Boolean)) return void (err.textContent = 'Ouvre au moins un onglet.');
+    guarded(async () => { await api.setAccess(mail, a.rights, a.sensitive); $('#acMail').value = ''; accOpen = mail; await renderAccess(); toast('Invitation enregistrée. Touche « Prévenir par e-mail » pour l’avertir.'); });
   });
 
-  /* Ce qui attend une décision : photos à valider, bâtiments privés à accepter, alertes d'abus et réparations annoncées par les votes */
+  /* Ce qui attend une décision : contenus signalés et réparations annoncées par les votes */
   function todo() {
-    const photos = reports.flatMap(r => r.photos.filter(p => !p.approved).map(p => ({ r, p }))), wait = reports.filter(waiting);
-    const flag = reports.filter(r => !waiting(r) && (r.flags > 0 || (!r.hidden && r.status === 'resolved' && r.resolvedBy === 'votes')));
-    return { photos, wait, flag, n: photos.length + wait.length + flag.length };
+    const flag = reports.filter(r => r.flags > 0 || (!r.hidden && r.status === 'resolved' && r.resolvedBy === 'votes')); return { flag, n: flag.length };
   }
   const short = n => n > 99 ? '99+' : String(n);
   function paintBadge() {
@@ -1139,18 +1318,14 @@
       $(box).hidden = !rows.length; $(count).textContent = rows.length ? `(${rows.length})` : ''; $(list).innerHTML = rows.slice(0, admMax[k]).map(html).join('') + moreBtn(k, rows.length);
     };
     $('#admOk').hidden = t.n > 0;
-    put('#admBoxPhotos', '#adminPhotos', '#admPhotoCount', 'photos', t.photos, ({ r, p }) => `<div class="admin-item photo-item"><img class="photo" src="${esc(p.url)}" alt="Photo à valider" loading="lazy" referrerpolicy="no-referrer">
-      <div class="ph-txt"><b>${esc(r.title)}</b><span class="meta2">${r.domain === 'voirie' ? '' : esc(domains[r.domain].long) + ' · '}${esc(r.place)}</span></div>
-      <div class="btns"><button class="btn small" type="button" data-show data-id="${esc(r.id)}">Afficher</button><button class="btn small primary" type="button" data-ph="ok" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Valider</button><button class="btn small danger" type="button" data-ph="no" data-id="${esc(r.id)}" data-pid="${esc(p.id)}">Refuser</button></div></div>`);
-    put('#admBoxWait', '#adminWait', '#admWaitCount', 'wait', t.wait, repRow);
     put('#admBoxFlagged', '#adminFlagged', '#admFlagCount', 'flag', t.flag, repRow);
   }
   function renderAdmDom() {                                              // les onglets du site, avec leur nombre de fiches
-    $('#admDom').innerHTML = Object.entries(tabs).map(([k, t]) => `<button type="button" data-adom="${k}" aria-pressed="${k === tab}">${esc(t.short || t.label)}<i>${reports.filter(r => t.domains.includes(r.domain)).length}</i></button>`).join('');
+    $('#admDom').innerHTML = Object.entries(tabs).map(([k, t]) => `<button type="button" data-adom="${k}" aria-pressed="${k === tab}">${esc(k === 'accueil' ? 'Tout' : t.short || t.label)}<i>${reports.filter(r => t.domains.includes(r.domain)).length}</i></button>`).join('');
     const on = $('#admDom [aria-pressed=true]'), box = $('#admDom'); if (on) box.scrollLeft = on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2;
   }
   function renderFiches() {
-    const here = reports.filter(inAdm), q = plain(admQ.trim()), doneWord = domains[curDomain()].done + 'es';
+    const here = reports.filter(inAdm), q = plain(admQ.trim()), doneWord = dom().done + 'es';
     $('#admState').innerHTML = Object.entries(STATES).map(([k, [l, f]]) => `<option value="${k}"${k === admState ? ' selected' : ''}>${esc(k === 'resolved' ? doneWord : k === 'progress' && tab === 'voirie' ? 'Prises en charge' : l)} (${here.filter(f).length})</option>`).join('');
     const l = here.filter(STATES[admState][1]).filter(r => !q || matches(r, q)).sort(SORTS[admSort] || newest);
     $('#adminAll').innerHTML = l.length ? l.slice(0, admMax.all).map(slimRow).join('') + moreBtn('all', l.length)
@@ -1161,7 +1336,7 @@
     $('#admUserCount').textContent = admUsers.length ? `(${admUsers.length})` : ''; $('#admUserSearch').hidden = admUsers.length < 6;
     $('#adminUsers').innerHTML = l.length ? l.slice(0, admMax.users).map(u => {
       const id = isUuid(u.id) ? u.id : '', self = id === user.id;
-      return `<div class="admin-item"><div><b>${esc(u.display_name || 'Sans pseudo')}</b><span class="meta2">${esc(u.email || '')} · ${plural(Number(u.reports_count) || 0, 'fiche')}</span></div>
+      return `<div class="admin-item"><div><b>${esc(u.display_name || 'Sans nom')}</b><span class="meta2">${esc(u.email || '')} · ${plural(Number(u.reports_count) || 0, 'fiche')}${u.role === 'admin' || access.some(a => a.email === String(u.email || '').toLowerCase()) ? '' : ' · <b class="no">sans invitation : ne voit rien</b>'}</span></div>
           <div class="btns"><select data-role="${esc(id)}" aria-label="Rôle"${self ? ' disabled' : ''}><option value="user"${u.role === 'user' ? ' selected' : ''}>Utilisateur</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Administrateur</option></select>
           ${self ? '' : `<button class="btn small danger" type="button" data-deluser="${esc(id)}">Supprimer</button>`}</div></div>`;
     }).join('') + moreBtn('users', l.length) : `<span class="hint">${q ? 'Aucun compte ne correspond.' : 'Aucun compte.'}</span>`;
@@ -1176,14 +1351,14 @@
     document.querySelectorAll('#admTabs [data-sec]').forEach(b => { const on = b.dataset.sec === admSec; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; $('#admS-' + b.dataset.sec).hidden = !on; });
     $('#admDom').hidden = admSec !== 'fiches' && admSec !== 'bilan'; if (!$('#admDom').hidden) renderAdmDom();
     if (admSec === 'todo') renderTodo(); else if (admSec === 'fiches') renderFiches(); else if (admSec === 'bilan') renderStats();
-    else await Promise.all([renderAccess(), renderUsers()]);
+    else { await Promise.all([renderAccess(), renderUsers()]); paintAccess(); if (admUsers.length) paintUsers(); }   // chaque liste a besoin de l'autre
   }
   function goSec(k) { if (!['todo', 'fiches', 'bilan', 'acces'].includes(k)) return; admSec = k; renderAdmin(); $('#admBody').scrollTop = 0; }
   /* Ouverture : ce qui attend d'abord, sinon les fiches. Au retour d'une fiche (« Afficher »), on retrouve sa place. */
   function openAdmin(sec, state) {
     const back = sec ? null : admBack; admBack = null;
     if (back === null) {
-      admSec = sec || (todo().n ? 'todo' : 'fiches'); admMax = { ...ADM_STEP }; admOpen = ''; admQ = admUserQ = ''; admState = STATES[state] ? state : ''; $('#admSearch').value = $('#admUserSearch').value = '';
+      admSec = sec || (todo().n ? 'todo' : 'fiches'); admMax = { ...ADM_STEP }; admOpen = accOpen = ''; admQ = admUserQ = ''; admState = STATES[state] ? state : ''; $('#admSearch').value = $('#admUserSearch').value = '';
     }
     if (!$('#dlgAdmin').open) $('#dlgAdmin').showModal();
     renderAdmin(); $('#admBody').scrollTop = back || 0; api.cleanDocs().catch(() => {});
@@ -1204,6 +1379,7 @@
   $('#admState').addEventListener('change', ev => { admState = STATES[ev.target.value] ? ev.target.value : ''; refilter(); });
   $('#admUserSearch').addEventListener('input', ev => { admUserQ = ev.target.value; admMax.users = ADM_STEP.users; paintUsers(); });
   /* Une seule fiche dépliée à la fois */
+  $('#adminAccess').addEventListener('toggle', ev => { const d = ev.target; if (d.matches && d.matches('details.acc')) { if (d.open) { accOpen = d.dataset.mail; $('#adminAccess').querySelectorAll('details[open]').forEach(o => { if (o !== d) o.open = false; }); } else if (accOpen === d.dataset.mail) accOpen = ''; } }, true);
   $('#adminAll').addEventListener('toggle', ev => {
     const d = ev.target; if (!d.matches || !d.matches('details.adm-row')) return;
     if (d.open) { admOpen = d.dataset.id; $('#adminAll').querySelectorAll('details[open]').forEach(o => { if (o !== d) o.open = false; }); d.scrollIntoView({ block: 'nearest' }); }
@@ -1214,32 +1390,33 @@
 
   $('#dlgAdmin').addEventListener('click', ev => {
     const mo = ev.target.closest('[data-more]');
-    if (mo) { const k = mo.dataset.more; if (!ADM_STEP[k]) return; admMax[k] += ADM_STEP[k]; return k === 'users' ? paintUsers() : void renderAdmin(); }
+    if (mo) { const k = mo.dataset.more; if (!ADM_STEP[k]) return; admMax[k] += ADM_STEP[k]; return k === 'users' ? paintUsers() : k === 'access' ? paintAccess() : void renderAdmin(); }
+    const ra = ev.target.closest('[data-rall]'); if (ra) { ra.closest('.rights').querySelectorAll('[data-right]').forEach(e => { e.value = ra.dataset.rall; }); return; }
+    const sv = ev.target.closest('[data-saveacc]');
+    if (sv) return void guarded(async () => { const a = readRights(sv.closest('details')); await api.setAccess(sv.dataset.saveacc, a.rights, a.sensitive); accOpen = sv.dataset.saveacc; await renderAccess(); toast('Droits enregistrés.'); });
     if (ev.target.closest('[data-admall]')) { admQ = admState = ''; $('#admSearch').value = ''; return refilter(); }
     const sh = ev.target.closest('[data-show]');                       // « Afficher » : on va sur le point et on ouvre sa fiche
     if (sh) { const id = sh.dataset.id; if (!isUuid(id)) return; admBack = $('#admBody').scrollTop; $('#dlgAdmin').close(); select(id); return; }
     const un = ev.target.closest('[data-unaccess]'), iv = ev.target.closest('[data-invite]');
-    if (un) return void guarded(async () => { const m = un.dataset.unaccess; if (!await ask({ title: 'Retirer cet accès ?', text: `${m} ne verra plus aucun projet, dès maintenant.`, tone: 'warn', ok: 'Retirer' })) return; await api.removeAccess(m); await renderAccess(); toast('Accès retiré.'); });
-    if (iv) { const a = document.createElement('a'); a.href = `mailto:${encodeURIComponent(iv.dataset.invite).replace('%40', '@')}?subject=${encodeURIComponent('Accès aux projets de Pithiviers')}&body=${encodeURIComponent(`Bonjour,\r\n\r\nVous avez maintenant accès à l’onglet « Projets » du site Pithiviers Signalements.\r\n\r\n1. Ouvrez ${location.origin + location.pathname}\r\n2. Touchez le bouton « Mon compte » en haut à droite.\r\n3. Créez un compte avec cette adresse e-mail (${iv.dataset.invite}) et validez le code reçu.\r\n\r\nL’onglet « Projets » apparaît alors en haut du site.\r\n\r\nCordialement,`)}`; return a.click(); }
-    const ph = ev.target.closest('[data-ph]');
-    if (ph) {
-      const id = ph.dataset.id, pid = ph.dataset.pid; if (!isUuid(id) || !isUuid(pid)) return;
-      return void guarded(async () => { replace(await api.adminPhotoDecision(id, pid, ph.dataset.ph === 'ok')); render(); await renderAdmin(); toast(ph.dataset.ph === 'ok' ? 'Photo validée.' : 'Photo refusée et supprimée.'); });
+    if (un) return void guarded(async () => { const m = un.dataset.unaccess; if (!await ask({ title: 'Retirer cet accès ?', text: `${m} ne verra plus rien du site, dès maintenant. Son compte n’est pas supprimé.`, tone: 'warn', ok: 'Retirer' })) return; await api.removeAccess(m); await renderAccess(); toast('Accès retiré.'); });
+    if (iv) {
+      const a = document.createElement('a'), m = iv.dataset.invite, here = location.origin + location.pathname;
+      a.href = `mailto:${encodeURIComponent(m).replace('%40', '@')}?subject=${encodeURIComponent('Invitation : ' + config.NAME)}&body=${encodeURIComponent(`Bonjour,\r\n\r\nVous êtes invité sur « ${config.NAME} », la carte partagée de la ville.\r\n\r\n1. Ouvrez ${here}\r\n2. Touchez « Créer mon compte ».\r\n3. Utilisez cette adresse e-mail comme identifiant : ${m}\r\n4. Choisissez un mot de passe différent de celui de votre messagerie et de votre compte de la mairie.\r\n5. Saisissez le code reçu par e-mail.\r\n\r\nCordialement,`)}`; return a.click();
     }
     const a = ev.target.closest('[data-adm]'), du = ev.target.closest('[data-deluser]');
     if (!a && !du) return;
     guarded(async () => {
       if (du) {
         if (!isUuid(du.dataset.deluser)) return;
-        const r = await ask({ title: 'Supprimer ce compte ?', text: 'Le compte et ses données personnelles seront effacés. Que faire de ses signalements ?', tone: 'danger', ok: 'Tout supprimer, signalements compris', extra: 'Garder ses signalements (anonymes)' });
+        const r = await ask({ title: 'Supprimer ce compte ?', text: 'Le compte, son invitation et ses données personnelles seront effacés. Ses fiches et ses commentaires restent, sans son nom. Que faire de ses signalements de voirie ?', tone: 'danger', ok: 'Tout supprimer, signalements de voirie compris', extra: 'Garder ses signalements (sans son nom)' });
         if (!r) return;
         await api.adminDeleteUser(du.dataset.deluser, r === true);
         await loadAll();
       } else {
         const id = a.dataset.id, act = a.dataset.adm; if (!isUuid(id)) return;
-        if (act === 'delete') { if (!await ask({ title: 'Supprimer cette fiche ?', text: 'Elle sera supprimée définitivement, avec ses photos et ses documents. ' + (team((reports.find(x => x.id === id) || { domain: 'voirie' }).domain) ? '' : ' Pour seulement la cacher, utilise « Masquer ».'), tone: 'danger', ok: 'Supprimer' })) return; await api.deleteReport(id); }
+        if (act === 'delete') { if (!await ask({ title: 'Supprimer cette fiche ?', text: 'Elle sera supprimée définitivement, avec ses photos et ses documents. Pour seulement la cacher, utilise « Masquer ».', tone: 'danger', ok: 'Supprimer' })) return; await api.deleteReport(id); }
         else if (act === 'clear') {                                      // alerte sans fondement : la base remet le compteur à zéro au réaffichage
-          await api.updateReport(id, { hidden: true }); replace(await api.updateReport(id, { hidden: false })); toast('Alertes effacées, la fiche reste en ligne.');
+          await api.updateReport(id, { hidden: true }); replace(await api.updateReport(id, { hidden: false })); toast('Alertes effacées, la fiche reste visible.');
         }
         else replace(await api.updateReport(id, act === 'hide' ? { hidden: true } : act === 'unhide' ? { hidden: false } : { status: STATUS_OF[act] || 'open' }));
         await loadAll();
@@ -1248,12 +1425,11 @@
     });
   });
   $('#dlgAdmin').addEventListener('change', ev => {
-    const ac = ev.target.closest('[data-access]'); if (ac) return void guarded(async () => { try { await api.setAccess(ac.dataset.access, ac.value === '1'); toast('Droits mis à jour.'); } finally { await renderAccess(); } });
     const s = ev.target.closest('[data-role]'); if (!s || !isUuid(s.dataset.role)) return;
     guarded(async () => {
       const up = s.value === 'admin';
       try {
-        if (await ask({ title: up ? 'Donner tous les droits à ce compte ?' : 'Retirer les droits d’administrateur ?', text: up ? 'Il pourra tout voir, modifier et supprimer, et gérer les autres comptes.' : 'Il redeviendra un utilisateur normal.', tone: 'warn', ok: up ? 'Nommer administrateur' : 'Retirer les droits' })) {
+        if (await ask({ title: up ? 'Donner tous les droits à ce compte ?' : 'Retirer les droits d’administrateur ?', text: up ? 'Il pourra tout voir, infos sensibles comprises, tout modifier et supprimer, et gérer les invitations.' : 'Il ne verra plus que les onglets ouverts par son invitation. Sans invitation, il ne verra plus rien.', tone: 'warn', ok: up ? 'Nommer administrateur' : 'Retirer les droits' })) {
           await api.adminSetRole(s.dataset.role, up ? 'admin' : 'user'); toast('Rôle mis à jour.');
         }
       } finally { await renderAdmin(); }                                  // annulé ou refusé : la liste réaffiche le vrai rôle
@@ -1263,7 +1439,7 @@
   /* ========= Divers ========= */
   document.querySelectorAll('dialog').forEach(d => {
     // Clic à côté = fermer, sauf dans les fenêtres où on écrit (un doigt qui glisse ferait tout perdre).
-    const typing = ['dlgForm', 'dlgAccount', 'dlgMail'].includes(d.id);
+    const typing = ['dlgForm', 'dlgAccount', 'dlgMail', 'dlgText'].includes(d.id);
     d.addEventListener('click', ev => { if ((ev.target === d && !typing) || ev.target.closest('[data-close]')) d.id === 'dlgForm' ? leaveForm() : d.close(); });
   });
 
@@ -1337,17 +1513,17 @@
     } catch (e) { console.warn('legal', e); location.href = href; }
   });
 
-  /* ========= Aide en 3 écrans (au premier lancement, puis via le bouton « ? ») ========= */
-  const meter = l => `<div class="meter l${l}"><i class="on"></i><i${l >= 2 ? ' class="on"' : ''}></i><i${l >= 3 ? ' class="on"' : ''}></i></div>`;
-  const HELP = [
-    { t: 'Signale en 20 secondes', html: `<div class="help-art steps3"><div><b>1</b><span>Ajoute une photo et le lieu</span></div><div><b>2</b><span>Dis ce qui est dégradé</span></div><div><b>3</b><span>Envoie, c’est en ligne</span></div></div>
-      <p>Pas besoin de compte, pas d’attente : ton signalement est visible tout de suite par tout le monde (un bâtiment privé attend d’abord l’accord d’un administrateur). Tu peux ajouter jusqu’à 4 photos, ou un PDF : les images apparaissent après un contrôle rapide par un administrateur.</p>` },
-    { t: 'Deux pouces pour confirmer', html: `<div class="help-art"><div class="votes demo"><span class="vote up" aria-hidden="true">${ico.up}<span>Toujours dégradé</span></span><span class="vote down" aria-hidden="true">${ico.down}<span>Réparé ou faux</span></span></div></div>
-      <p><b>Toujours dégradé</b> : tu as vu le problème, il est encore là.<br><b>Réparé ou faux</b> : c’est réglé, ou le signalement est une erreur.</p><p>Un seul avis par personne, que tu peux changer à tout moment. Si quelqu’un a déjà signalé le même problème, confirme-le au lieu d’en créer un deuxième.</p>` },
-    { t: 'L’indice de confiance', html: `<div class="help-art trusts"><div>${meter(1)}<span>À confirmer</span></div><div>${meter(2)}<span>Confirmé</span></div><div>${meter(3)}<span>Très fiable</span></div></div>
-      <p>La jauge se remplit quand les 👍 dépassent les 👎. Quand les 👎 l’emportent nettement, le signalement passe automatiquement en « réparé », puis il est supprimé 24 h plus tard.</p><p>Un contenu abusif signalé par plusieurs personnes est masqué.</p>` },
-    { t: 'Les onglets et les outils', html: `<p>En haut, change d’onglet : <b>Voirie</b>, <b>Bâtiments municipaux</b> ou <b>Bâtiments privés</b>.</p><p>En bas à droite de la carte, tu peux zoomer, afficher la photo aérienne, le cadastre ou le plan local d’urbanisme (PLU) avec son règlement, et mesurer une distance ou une surface.</p><p><b>Liste</b> donne le résumé de l’onglet, du plus important au moins important, à enregistrer en PDF.</p>` }
+  /* ========= Aide (à la première visite, puis via le bouton « ? ») ========= */
+  const HELP_ALL = [
+    { t: 'Toute la ville d’un coup d’œil', html: `<div class="help-art help-tabs">${Object.keys(tabs).filter(k => k !== 'accueil').map(k => `<span class="cat-${tabs[k].tone}"><i>${glyph(domains[tabs[k].domains[0]].icon)}</i>${esc(tabs[k].short || tabs[k].label)}</span>`).join('')}</div>
+      <p>L’<b>Accueil</b> montre les fiches de tous tes onglets sur une seule carte. Filtre par onglet, par date ou par urgence. Chaque onglet a ensuite sa propre carte et sa propre liste.</p><p>Tu ne vois que les onglets ouverts pour toi par un administrateur.</p>` },
+    { t: 'Ajouter une fiche', html: `<div class="help-art steps3"><div><b>1</b><span>Bouton ＋ en haut, ou clic droit sur la carte</span></div><div><b>2</b><span>Place un ou plusieurs repères, ou une zone</span></div><div><b>3</b><span>Remplis et enregistre</span></div></div>
+      <p>Choisis la forme du repère : goutte, pelle, pont, arbre… Une zone est réduite à son repère : elle apparaît quand on touche la fiche.</p><p>Les infos sensibles (propriétaires, loyers, procédures) ne sont visibles que des personnes autorisées.</p>` },
+    { t: 'Voirie : deux pouces pour confirmer', need: 'voirie', html: `<div class="help-art"><div class="votes demo"><span class="vote up" aria-hidden="true">${ico.up}<span>Toujours dégradé</span></span><span class="vote down" aria-hidden="true">${ico.down}<span>Réparé ou faux</span></span></div></div>
+      <p><b>Toujours dégradé</b> : tu as vu le problème, il est encore là.<br><b>Réparé ou faux</b> : c’est réglé, ou le signalement est une erreur.</p><p>Quand les 👎 l’emportent nettement, le signalement passe en « réparé », puis il est supprimé 24 h plus tard.</p>` },
+    { t: 'Les outils de la carte', html: `<p>En bas à droite : zoom, photo aérienne, cadastre, plan local d’urbanisme (PLU) avec son règlement, et mesures. « Tous les tracés » affiche toutes les zones et tous les dessins en même temps.</p><p>Dans chaque fiche : photos, documents, commentaires, et envoi en PDF ou par e-mail.</p><p><b>Liste</b> donne le résumé de l’onglet, du plus important au moins important, à enregistrer en PDF ou pour Excel.</p>` }
   ];
+  let HELP = HELP_ALL;
   let helpIdx = 0;
   function paintHelp() {
     const h = HELP[helpIdx];
@@ -1356,17 +1532,16 @@
     $('#helpNext').textContent = helpIdx === HELP.length - 1 ? 'C’est parti' : 'Suivant';
     $('#helpSkip').hidden = helpIdx === HELP.length - 1;
   }
-  function openHelp() { helpIdx = 0; paintHelp(); if (!$('#dlgHelp').open) $('#dlgHelp').showModal(); }
+  function openHelp() { HELP = HELP_ALL.filter(h => !h.need || lvl(h.need) > 0); helpIdx = 0; paintHelp(); if (!$('#dlgHelp').open) $('#dlgHelp').showModal(); }
   $('#helpNext').addEventListener('click', () => { if (helpIdx < HELP.length - 1) { helpIdx++; paintHelp(); } else $('#dlgHelp').close(); });
   $('#helpSkip').addEventListener('click', () => $('#dlgHelp').close());
   $('#btnHelp').addEventListener('click', openHelp);
 
-  const NOTICE = 'pith_notice_v1', HELP_SEEN = 'pith_help_v1';
+  const NOTICE = 'pith_notice_v1', HELP_SEEN = 'pith_help_v2';
   const showNotice = () => { if (!utils.safeGet(localStorage, NOTICE)) $('#notice').hidden = false; };
   $('#noticeOk').addEventListener('click', () => { utils.safeSet(localStorage, NOTICE, '1'); $('#notice').hidden = true; });
   $('#dlgHelp').addEventListener('close', () => { utils.safeSet(localStorage, HELP_SEEN, '1'); showNotice(); if (verifyLater) { verifyLater = false; showVerify(); } });
   let verifyLater = false;                                               // résultat d'un lien reçu par e-mail, à montrer après l'aide
-  if (!utils.safeGet(localStorage, HELP_SEEN)) openHelp(); else showNotice();
 
   /* Installation sur l'écran d'accueil (PWA) */
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -1375,9 +1550,9 @@
     const m = /^#r=(.+)$/.exec(location.hash); if (!m) return;
     let id; try { id = decodeURIComponent(m[1]); } catch { return; }
     if (isUuid(id) && reports.some(r => r.id === id && canSee(r))) return select(id);
-    setHash(null); toast(user.anonymous ? 'Cette fiche n’est plus en ligne, ou elle est réservée aux personnes connectées.' : 'Cette fiche n’est plus en ligne, ou tu n’y as pas accès.', 'info');
+    setHash(null); toast('Cette fiche n’existe plus, ou tu n’y as pas accès.', 'info');
   }
-  addEventListener('hashchange', openFromHash);
+  addEventListener('hashchange', () => { if (!document.body.classList.contains('gated')) openFromHash(); });
 
   /* ========= Retour du lien reçu par e-mail : on dit clairement si c'est confirmé ========= */
   const back = (() => {
@@ -1385,7 +1560,7 @@
     return { confirmed: q.get('confirmed') || '', recovery: q.get('type') === 'recovery', error: q.get('error_code') || h.get('error_code') || q.get('error') || h.get('error') || '' };
   })();
   function showVerify() {
-    const lost = back.recovery && !back.error && (!user.id || user.anonymous);   // lien « mot de passe oublié » ouvert dans un autre navigateur que la demande
+    const lost = back.recovery && !back.error && !user.id;   // lien « mot de passe oublié » ouvert dans un autre navigateur que la demande
     if (!back.error && !back.confirmed && !lost) return;
     if ($('#dlgHelp').open) { verifyLater = true; return; }
     const ok = !back.error && !lost;
@@ -1396,13 +1571,13 @@
       : ok && change
       ? 'Merci ! Si tu as aussi reçu un e-mail sur ton ancienne adresse, clique sur son lien pour finaliser le changement.'
       : ok
-      ? (user.id && !user.anonymous ? `Merci ! Ton compte (${user.email || ''}) est actif et tu es connecté. Tes signalements et tes avis sont conservés.` : 'Merci ! Ton compte est actif. Connecte-toi avec ton e-mail et ton mot de passe.')
-      : 'Ce lien a expiré ou a déjà été utilisé. Si ton compte existe déjà, connecte-toi ; sinon, recrée-le depuis le bouton compte.';
+      ? (user.id ? `Merci ! Ton compte (${user.email || ''}) est actif et tu es connecté.` : 'Merci ! Ton compte est actif. Connecte-toi avec ton e-mail et ton mot de passe.')
+      : 'Ce lien a expiré ou a déjà été utilisé. Si ton compte existe déjà, connecte-toi ; sinon, recrée-le.';
     $('#dlgVerify').showModal();
   }
   const cleanUrl = () => { if (back.confirmed || back.recovery || back.error || /[?&]code=/.test(location.search)) { try { history.replaceState(null, '', location.pathname); } catch { /* file:// */ } } };
 
   /* ========= Démarrage ========= */
-  paintTabs(); renderChips(); render(); layoutSheet();
-  api.init().finally(() => { starting = false; }).then(loadAll).then(() => { showVerify(); cleanUrl(); }).then(openFromHash).then(() => { if (!moved) frameTab(); }).catch(e => { if (loadState !== 'ok') setNet('fail'); toast(e && e.message ? e.message : 'Connexion au serveur impossible.', 'error'); });
+  gate(null); paintTabs(); renderChips(); render(); layoutSheet();
+  api.init().finally(() => { starting = false; }).then(loadAll).then(() => { showVerify(); cleanUrl(); }).catch(e => { if (loadState !== 'ok') setNet('fail'); if (document.body.classList.contains('gated')) gate({ id: null }); toast(e && e.message ? e.message : 'Connexion au serveur impossible.', 'error'); });
 })();

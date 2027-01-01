@@ -3,20 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pithiviers · Signalements</title>
-<meta name="description" content="Signale ce qui est dégradé dans l'espace public à Pithiviers (45300) : trottoirs, éclairage, propreté, mobilier. Sans compte, sur une carte OpenStreetMap.">
+<title>Pithiviers d'un coup d'œil</title>
+<meta name="description" content="La carte partagée de Pithiviers (45300) : voirie, bâtiments, locaux commerciaux, projets et grandes orientations. Accès réservé aux personnes invitées.">
+<meta name="robots" content="noindex">
 
 <!-- Aperçu du lien (WhatsApp, Facebook, SMS…). Ces adresses doivent être complètes : à changer si le site change de domaine. -->
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Pithiviers · Signalements">
+<meta property="og:site_name" content="Pithiviers d'un coup d'œil">
 <meta property="og:locale" content="fr_FR">
-<meta property="og:title" content="Pithiviers · Signalements">
-<meta property="og:description" content="Un trottoir cassé, un lampadaire éteint, un dépôt sauvage ? Signale-le sur la carte en 20 secondes, sans compte.">
+<meta property="og:title" content="Pithiviers d'un coup d'œil">
+<meta property="og:description" content="La carte partagée de la ville : voirie, bâtiments, locaux commerciaux, projets et grandes orientations.">
 <meta property="og:url" content="https://julien2712.github.io/map/">
-<meta property="og:image" content="https://julien2712.github.io/map/assets/img/partage.png">
+<meta property="og:image" content="https://julien2712.github.io/map/assets/img/partage.png?v=5">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Logo de Pithiviers Signalements sur un plan de ville">
+<meta property="og:image:alt" content="Logo de Pithiviers d'un coup d'œil">
 <meta name="twitter:card" content="summary_large_image">
 
 <!-- Sécurité : tout vient du site lui-même (sauf les tuiles de la carte et la base de données).
@@ -26,26 +27,82 @@
 
 <meta name="theme-color" id="metaTheme" content="#2f4a3a" media="(prefers-color-scheme: light)">
 <meta name="theme-color" id="metaThemeDark" content="#121815" media="(prefers-color-scheme: dark)">
-<script src="assets/js/theme.js"></script>
-<link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg?v=4">
-<link rel="alternate icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png?v=4">
-<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<script src="assets/js/theme.js?v=47"></script>
+<link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg?v=5">
+<link rel="alternate icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png?v=5">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=5">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://ipimmvqrzcrenptanoks.supabase.co" crossorigin>
 <link rel="preconnect" href="https://tile.openstreetmap.org">
 <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/css/fonts.css">
-<link rel="stylesheet" href="assets/css/style.css?v=46">
+<link rel="stylesheet" href="assets/css/style.css?v=47">
 </head>
-<body>
+<body class="gated">
 
-<div id="map" role="application" aria-label="Carte des signalements de Pithiviers"></div>
+<!-- Écran d'accueil : rien d'autre n'est visible tant que la personne n'est pas connectée et invitée -->
+<main class="gate" id="gate">
+  <div class="gate-in">
+    <section class="gate-hero">
+      <img class="logo-light" src="assets/img/logo.svg?v=5" width="84" height="84" alt=""><img class="logo-dark" src="assets/img/logo-dark.svg?v=5" width="84" height="84" alt="">
+      <h1>Pithiviers<br>d'un coup d'œil</h1>
+      <p>La carte partagée de la ville : voirie et propreté, bâtiments, locaux commerciaux, projets et grandes orientations.</p>
+      <p class="gate-lock"><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="2"/><path d="M6.500 9V6.500a3.500 3.500 0 017 0V9"/></svg>Accès réservé aux personnes invitées</p>
+    </section>
+    <section class="gate-box" aria-live="polite">
+      <div data-gate="load"><p class="gate-wait"><span class="spin" aria-hidden="true"></span>Ouverture…</p></div>
+      <div data-gate="guest" hidden>
+      <div class="seg" role="group" aria-label="Connexion ou création de compte">
+        <button type="button" id="tabLogin" aria-pressed="true">Se connecter</button>
+        <button type="button" id="tabSignup" aria-pressed="false">Créer mon compte</button>
+      </div>
+
+      <form id="signupForm" autocomplete="off" novalidate hidden>
+        <div class="field"><label for="sName">Prénom et nom</label><input id="sName" maxlength="40" autocomplete="name" required></div>
+        <div class="field"><label for="sEmail">Adresse e-mail où tu as été invité</label><input id="sEmail" type="email" maxlength="254" autocomplete="email" required></div>
+        <div class="field"><label for="sPass">Mot de passe (10 caractères minimum)</label><input id="sPass" type="password" maxlength="72" autocomplete="new-password" aria-describedby="passTip" required></div>
+        <p class="tip" id="passTip"><b>Choisis un mot de passe différent</b> de celui de ta messagerie et de ton compte de la mairie.</p>
+        <label class="check"><input type="checkbox" id="sTerms"> <span>J'ai lu et j'accepte les <a href="legal/cgu.html" data-legal>conditions d'utilisation</a> et la <a href="legal/confidentialite.html" data-legal>politique de confidentialité</a>.</span></label>
+        <p class="err" id="signupErr" role="alert"></p>
+        <div class="actions"><button class="btn primary" type="submit">Créer mon compte</button></div>
+      </form>
+
+      <form id="signupCodeForm" autocomplete="off" novalidate hidden>
+        <p class="lead" id="scTxt"></p>
+        <div class="field"><label for="scCode">Code reçu par e-mail</label><input id="scCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" pattern="[0-9]*" placeholder="123456"></div>
+        <p class="hint">Tu peux aussi cliquer sur le bouton du mail. Le code est valable 30 minutes.</p>
+        <p class="err" id="scErr" role="alert"></p>
+        <div class="actions"><button class="btn ghost" type="button" id="scLater">Plus tard</button><button class="btn primary" type="submit">Activer mon compte</button></div>
+      </form>
+
+      <form id="loginForm" autocomplete="on" novalidate>
+        <div class="field"><label for="lEmail">Identifiant (ton adresse e-mail)</label><input id="lEmail" type="email" maxlength="254" autocomplete="username" required></div>
+        <div class="field"><label for="lPass">Mot de passe</label><input id="lPass" type="password" maxlength="72" autocomplete="current-password" required></div>
+        <p class="err" id="loginErr" role="alert"></p>
+        <div class="actions">
+          <button class="btn ghost" type="button" id="btnForgot">Mot de passe oublié</button>
+          <button class="btn primary" type="submit">Se connecter</button>
+        </div>
+      </form>
+      </div>
+      <div data-gate="wait" hidden>
+        <h2 id="gwTitle">Presque prêt</h2>
+        <p id="gwText"></p>
+        <p class="err" id="gwErr" role="alert"></p>
+        <div class="actions left"><button class="btn primary" type="button" id="gwRetry">Vérifier à nouveau</button><button class="btn" type="button" id="gwOut">Se déconnecter</button></div>
+      </div>
+    </section>
+    <nav class="gate-foot" aria-label="Informations légales"><a href="legal/mentions-legales.html">Mentions légales</a><a href="legal/confidentialite.html">Confidentialité</a><a href="legal/cgu.html">Conditions</a><a href="legal/cookies.html">Cookies</a></nav>
+  </div>
+</main>
+
+<div id="map" role="application" aria-label="Carte de Pithiviers"></div>
 
 <header class="float topbar">
   <div class="brand">
-    <img class="logo logo-light" src="assets/img/logo.svg?v=4" width="44" height="44" alt="">
-    <img class="logo logo-dark" src="assets/img/logo-dark.svg?v=4" width="44" height="44" alt="">
-    <div><b>Pithiviers</b><small>Signalements de la ville · 45300</small></div>
+    <img class="logo logo-light" src="assets/img/logo.svg?v=5" width="44" height="44" alt="">
+    <img class="logo logo-dark" src="assets/img/logo-dark.svg?v=5" width="44" height="44" alt="">
+    <div><b>Pithiviers</b><small>d'un coup d'œil</small></div>
   </div>
   <nav class="tabs-main" id="tabs" aria-label="Onglets"></nav>
   <button class="btn primary" id="btnAdd" type="button"><span aria-hidden="true">＋</span><span class="lbl">Signaler un problème</span></button>
@@ -54,7 +111,7 @@
   <button class="btn icon" id="btnAccount" type="button" aria-label="Mon compte" title="Mon compte"><svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="7" r="3"/><path d="M4 16.500c.8-3 3-4.500 6-4.500s5.200 1.500 6 4.500"/></svg></button>
 </header>
 
-<aside class="float panel" id="panel" aria-label="Liste des signalements">
+<aside class="float panel" id="panel" aria-label="Liste des fiches">
   <div class="panel-head">
     <div class="sheet-top" id="sheetTop">
     <div class="grabber" aria-hidden="true"><span></span></div>
@@ -66,7 +123,7 @@
       </div>
     </div>
     </div>
-    <div class="seg sub-tabs" id="subTabs" role="group" aria-label="Quels projets" hidden><button type="button" data-sub="" aria-pressed="true">Tous</button><button type="button" data-sub="projet_muni" aria-pressed="false">Municipaux</button><button type="button" data-sub="projet_prive" aria-pressed="false">Privés</button></div>
+    <div class="seg sub-tabs" id="subTabs" role="group" aria-label="Quels projets" hidden></div>
     <div class="strip three" id="strip" role="group" aria-label="Filtrer par gravité"></div>
     <form class="search-wrap" id="searchForm" role="search" autocomplete="off"><svg class="ico s-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2L17 17"/></svg>
       <input class="search" id="search" name="recherche" type="search" placeholder="Rechercher une rue, un problème…" aria-label="Rechercher" maxlength="60" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore></form>
@@ -74,8 +131,13 @@
       <label class="sortrow" for="sort"><span>Trier</span><select id="sort" aria-label="Ordre d'affichage"></select></label>
       <span id="mineSlot"></span>
     </div>
+    <div class="filter-row" id="dateRow" hidden>
+      <label class="sortrow" for="fltDate"><span>Date</span><select id="fltDate" aria-label="Filtrer par date"><option value="">Toutes les dates</option><option value="7">7 derniers jours</option><option value="30">30 derniers jours</option><option value="90">3 derniers mois</option><option value="365">12 derniers mois</option><option value="x">Choisir une période…</option></select></label>
+    </div>
+    <div class="period" id="period" hidden><label>Du <input type="date" id="fltFrom"></label><label>au <input type="date" id="fltTo"></label></div>
     <div class="flabel" id="catLabel">Type de problème</div>
     <div class="chips" id="chips" role="group" aria-label="Filtrer par type de problème"></div>
+    <div class="chips sub-chips" id="subChips" role="group" aria-label="Filtrer par type" hidden></div>
   </div>
   <div class="panel-body" id="list"></div>
   <nav class="panel-foot" aria-label="Informations légales">
@@ -90,7 +152,7 @@
 
 <div class="float banner" id="banner" role="status">
   <span id="bannerTxt">Touche la carte pour placer le problème</span>
-  <button class="btn small" id="cancelPick" type="button">Annuler</button>
+  <div><button class="btn small" id="pickUndo" type="button" hidden>Enlever le dernier</button><button class="btn small primary" id="pickOk" type="button" hidden>Terminer</button><button class="btn small" id="cancelPick" type="button">Annuler</button></div>
 </div>
 
 <!-- Dessin et mesures sur la carte -->
@@ -99,8 +161,16 @@
   <div><button class="btn small" id="drawUndo" type="button">Revenir en arrière</button><button class="btn small primary" id="drawOk" type="button">Terminer</button><button class="btn small" id="drawNo" type="button">Annuler</button></div>
 </div>
 
+<!-- Esquisse à main levée -->
+<div class="float skbar" id="skBar" role="toolbar" aria-label="Outils de dessin" hidden>
+  <div class="sk-row sk-tools" id="skTools"></div>
+  <div class="sk-row"><div class="sk-colors" id="skColors"></div><div class="sk-widths" id="skWidths"></div></div>
+  <p id="skTip"></p>
+  <div class="sk-row sk-end"><button class="btn small" id="skUndo" type="button">Revenir en arrière</button><button class="btn small" id="skEnd" type="button" hidden>Finir le trait</button><button class="btn small" id="skNo" type="button">Annuler</button><button class="btn small primary" id="skOk" type="button">Terminer</button></div>
+</div>
+
 <div class="float notice" id="notice" role="region" aria-label="Information sur le stockage" hidden>
-  <p>Ce site n'utilise <b>aucun traceur publicitaire ni statistique</b>. Il garde seulement sur ton appareil ce qui est nécessaire à son fonctionnement (ta session, pour retrouver tes signalements et voter une seule fois). <a href="legal/cookies.html">En savoir plus</a></p>
+  <p>Ce site n'utilise <b>aucun traceur publicitaire ni statistique</b>. Il garde seulement sur ton appareil ce qui est nécessaire à son fonctionnement (ta connexion et tes réglages d'affichage). <a href="legal/cookies.html">En savoir plus</a></p>
   <button class="btn small primary" id="noticeOk" type="button">J'ai compris</button>
 </div>
 
@@ -110,15 +180,15 @@
 <dialog id="dlgForm" aria-labelledby="formTitle">
   <form id="form" class="dlg" autocomplete="off" novalidate>
     <h2 id="formTitle" tabindex="-1">Signaler un problème</h2>
-    <p class="lead" id="formLead">Pas besoin de compte. Ton signalement est visible tout de suite par tout le monde.</p>
-    <div class="field" id="fDomBox" hidden><label for="fDomain">Projet</label><select id="fDomain"><option value="projet_muni">Projet municipal</option><option value="projet_prive">Projet privé</option></select></div>
+    <p class="lead" id="formLead"></p>
+    <div class="field" id="fDomBox" hidden><label for="fDomain">Type de projet</label><select id="fDomain"></select></div>
     <div class="field">
       <label for="fPhoto">Photos ou PDF (facultatif, 4 images maximum)</label>
       <div class="photo-row">
         <input id="fPhoto" type="file" accept="image/*,application/pdf" multiple class="file">
       </div>
       <div id="photoGrid" class="photo-grid" aria-live="polite"></div>
-      <p class="hint" id="fPhotoHint">Pas de visage, de plaque d'immatriculation ni de personne reconnaissable. Tes photos seront visibles par tous après un contrôle rapide par un administrateur ; elles sont réduites et leurs données cachées (GPS, appareil) sont supprimées. Un PDF est transformé en images, une par page.</p>
+      <p class="hint" id="fPhotoHint">Pas de visage, de plaque d'immatriculation ni de personne reconnaissable. Les photos sont réduites et leurs données cachées (GPS, appareil) sont supprimées. Un PDF est transformé en images, une par page.</p>
     </div>
     <div class="field">
       <label>Position sur la carte</label>
@@ -132,6 +202,16 @@
         <span class="hint" id="pickInfo">Aucune position choisie</span>
       </div>
     </div>
+    <div class="field" id="fSketchBox" hidden>
+      <label>Dessin et esquisse</label>
+      <div class="sk-field"><button class="btn small" id="sketchBtn" type="button">Dessiner sur la carte</button><span class="hint" id="sketchInfo">Crayon, lignes, flèches, zones et textes, en couleur.</span></div>
+    </div>
+    <div class="field">
+      <label id="iconLbl">Forme du repère</label>
+      <div class="icon-pick" id="iconPick" role="radiogroup" aria-labelledby="iconLbl"></div>
+      <div class="more-list" id="moreList"></div>
+      <button class="linkbtn more-add" id="moreBtn" type="button">＋ Ajouter d'autres repères à cette fiche</button>
+    </div>
     <div class="field"><label for="fTitle" id="fTitleLbl">Qu'est-ce qui est dégradé ?</label><input id="fTitle" name="title" maxlength="80" placeholder="Trottoir cassé, lampadaire éteint…" required></div>
     <div class="row">
       <div class="field"><label for="fCat" id="fCatLbl">Type de problème</label><select id="fCat" name="category"></select></div>
@@ -139,14 +219,35 @@
     </div>
     <div class="field"><label for="fPlace">Lieu ou repère</label><input id="fPlace" name="place" maxlength="80" placeholder="Rue de la République, devant le n°12" required></div>
     <div class="field"><label for="fDesc">Détails (facultatif)</label><textarea id="fDesc" name="description" maxlength="500" placeholder="Depuis quand ? Qu'est-ce qui est dangereux ?"></textarea></div>
+    <div class="field" id="fProjBox" hidden><label for="fProject">Projet en cours lié (facultatif)</label><select id="fProject"></select></div>
     <div id="critBox"></div>
-    <p class="hint" id="fPublic">Ne mets ni nom de personne, ni numéro de téléphone, ni plaque d'immatriculation. La fiche est publique.</p>
+    <p class="hint" id="fPublic">Dans le titre et les détails, ne mets pas de nom de personne ni de numéro de téléphone.</p>
     <div class="hp" aria-hidden="true"><label>Ne pas remplir<input name="website" tabindex="-1" autocomplete="off"></label></div>
     <p class="err" id="formErr" role="alert"></p>
     <div class="actions">
       <button class="btn" type="button" data-close>Annuler</button>
       <button class="btn primary" type="submit" id="formSubmit">Envoyer</button>
     </div>
+  </form>
+</dialog>
+
+<!-- Depuis l'accueil : dans quel onglet ajouter ? -->
+<dialog id="dlgWhere" aria-labelledby="whTitle">
+  <div class="dlg">
+    <h2 id="whTitle">Que veux-tu ajouter ?</h2>
+    <p class="lead" id="whLead">Choisis l'onglet où ranger la fiche.</p>
+    <div class="where" id="whList"></div>
+    <div class="actions"><button class="btn" type="button" data-close>Annuler</button></div>
+  </div>
+</dialog>
+
+<!-- Texte à poser sur une esquisse -->
+<dialog id="dlgText" aria-labelledby="skTextTitle">
+  <form id="skTextForm" class="dlg" autocomplete="off" novalidate>
+    <h2 id="skTextTitle">Texte sur la carte</h2>
+    <div class="field"><label for="skText">Ton texte</label><input id="skText" maxlength="80" placeholder="Voie verte, chaufferie…"></div>
+    <p class="err" id="skTextErr" role="alert"></p>
+    <div class="actions"><button class="btn" type="button" data-close>Annuler</button><button class="btn primary" type="submit">Poser</button></div>
   </form>
 </dialog>
 
@@ -163,51 +264,16 @@
   </div>
 </dialog>
 
-<!-- Mon compte (facultatif) -->
+<!-- Mon compte -->
 <dialog id="dlgAccount" aria-labelledby="accTitle">
   <div class="dlg">
-    <h2 id="accTitle">Mon compte</h2>
+    <h2 id="accTitle" tabindex="-1">Mon compte</h2>
 
-    <div id="accGuest">
-      <p class="lead">Tu n'as <b>pas besoin de compte</b> pour signaler ou voter. Un compte sert à retrouver tes signalements sur tous tes appareils, et à voir l'onglet Projets si tu y es invité.</p>
-      <div class="tabs" role="tablist">
-        <button class="chip" type="button" role="tab" id="tabSignup" aria-pressed="true">Créer un compte</button>
-        <button class="chip" type="button" role="tab" id="tabLogin" aria-pressed="false">Se connecter</button>
-      </div>
-
-      <form id="signupForm" autocomplete="off" novalidate>
-        <div class="field"><label for="sName">Pseudo (facultatif, jamais affiché publiquement)</label><input id="sName" maxlength="40" autocomplete="nickname"></div>
-        <div class="field"><label for="sEmail">E-mail</label><input id="sEmail" type="email" maxlength="254" autocomplete="email" required></div>
-        <div class="field"><label for="sPass">Mot de passe (10 caractères minimum)</label><input id="sPass" type="password" maxlength="72" autocomplete="new-password" required></div>
-        <label class="check"><input type="checkbox" id="sTerms"> <span>J'ai lu et j'accepte les <a href="legal/cgu.html" data-legal>conditions d'utilisation</a> et la <a href="legal/confidentialite.html" data-legal>politique de confidentialité</a>.</span></label>
-        <p class="err" id="signupErr" role="alert"></p>
-        <div class="actions"><button class="btn primary" type="submit">Créer mon compte</button></div>
-      </form>
-
-      <form id="signupCodeForm" autocomplete="off" novalidate hidden>
-        <p class="lead" id="scTxt"></p>
-        <div class="field"><label for="scCode">Code reçu par e-mail</label><input id="scCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" pattern="[0-9]*" placeholder="123456"></div>
-        <p class="hint">Tu peux aussi cliquer sur le bouton du mail. Le code est valable 30 minutes.</p>
-        <p class="err" id="scErr" role="alert"></p>
-        <div class="actions"><button class="btn ghost" type="button" id="scLater">Plus tard</button><button class="btn primary" type="submit">Activer mon compte</button></div>
-      </form>
-
-      <form id="loginForm" autocomplete="off" novalidate hidden>
-        <div class="field"><label for="lEmail">E-mail</label><input id="lEmail" type="email" maxlength="254" autocomplete="email" required></div>
-        <div class="field"><label for="lPass">Mot de passe</label><input id="lPass" type="password" maxlength="72" autocomplete="current-password" required></div>
-        <p class="hint">Les signalements faits avant la connexion, sur cet appareil, ne sont pas rattachés au compte.</p>
-        <p class="err" id="loginErr" role="alert"></p>
-        <div class="actions">
-          <button class="btn ghost" type="button" id="btnForgot">Mot de passe oublié</button>
-          <button class="btn primary" type="submit">Se connecter</button>
-        </div>
-      </form>
-    </div>
-
-    <div id="accUser" hidden>
+    <div id="accUser">
       <p class="lead" id="accInfo"></p>
+      <form id="nameForm" class="name-form" autocomplete="off" novalidate><label for="myName">Ton nom, affiché avec tes commentaires</label><div><input id="myName" maxlength="40" autocomplete="name" placeholder="Prénom et nom"><button class="btn small" type="submit">Enregistrer</button></div></form>
       <div class="actions left">
-        <button class="btn" type="button" id="btnMine">Voir mes signalements</button>
+        <button class="btn" type="button" id="btnMine">Voir mes fiches</button>
         <button class="btn" type="button" id="btnAdminFromAcc" hidden>Administration</button>
       </div>
       <div class="actions left">
@@ -257,7 +323,7 @@
       <div class="actions"><button class="btn ghost" type="button" id="secResend">Renvoyer le code</button><button class="btn primary" type="submit">Valider le code</button></div>
     </form>
     <form data-step="newpass" id="secPassForm" hidden autocomplete="off" novalidate>
-      <p class="lead">Code vérifié. Choisis ton nouveau mot de passe.</p>
+      <p class="lead">Code vérifié. Choisis ton nouveau mot de passe, différent de celui de ta messagerie et de ton compte de la mairie.</p>
       <div class="field"><label for="secPass">Nouveau mot de passe (10 caractères minimum)</label><input id="secPass" type="password" maxlength="72" autocomplete="new-password"></div>
       <p class="err" id="secErr3" role="alert"></p>
       <div class="actions"><button class="btn primary" type="submit">Enregistrer le mot de passe</button></div>
@@ -281,6 +347,7 @@
 <dialog id="dlgNewPass" aria-labelledby="npTitle">
   <form id="newPassForm" class="dlg" autocomplete="off" novalidate>
     <h2 id="npTitle">Nouveau mot de passe</h2>
+    <p class="tip">Choisis un mot de passe différent de celui de ta messagerie et de ton compte de la mairie.</p>
     <div class="field"><label for="npPass">Mot de passe (10 caractères minimum)</label><input id="npPass" type="password" maxlength="72" autocomplete="new-password" required></div>
     <p class="err" id="npErr" role="alert"></p>
     <div class="actions"><button class="btn primary" type="submit">Enregistrer</button></div>
@@ -338,12 +405,12 @@
 </dialog>
 
 <!-- Aide au premier lancement -->
-<dialog id="dlgBig" class="dlg-big" aria-label="Signalement en grand"></dialog>
+<dialog id="dlgBig" class="dlg-big" aria-label="Fiche en grand"></dialog>
 
 <dialog id="dlgPhoto" class="dlg-photo" aria-label="Photo en grand">
   <button class="legal-x" type="button" data-close aria-label="Fermer">×</button>
   <button class="lb-nav lb-prev" id="lbPrev" type="button" aria-label="Photo précédente" hidden></button>
-  <div class="lb-view" id="lbView"><img id="bigPhoto" alt="Photo du problème signalé" referrerpolicy="no-referrer"></div>
+  <div class="lb-view" id="lbView"><img id="bigPhoto" alt="Photo" referrerpolicy="no-referrer"></div>
   <button class="lb-zoom" id="lbZoom" type="button" aria-label="Agrandir" title="Agrandir"></button>
   <button class="lb-nav lb-next" id="lbNext" type="button" aria-label="Photo suivante" hidden></button>
   <span class="lb-count" id="lbCount" aria-live="polite" hidden></span>
@@ -400,8 +467,6 @@
 
       <section id="admS-todo" role="tabpanel" aria-labelledby="admT-todo">
         <p class="adm-ok" id="admOk" hidden><b>Tout est à jour.</b>Rien ne t'attend pour le moment.</p>
-        <div id="admBoxPhotos"><h3 class="sect">Photos à valider <span class="hint" id="admPhotoCount"></span></h3><div class="admin-list" id="adminPhotos"></div></div>
-        <div id="admBoxWait"><h3 class="sect">Bâtiments privés à accepter <span class="hint" id="admWaitCount"></span></h3><div class="admin-list" id="adminWait"></div></div>
         <div id="admBoxFlagged"><h3 class="sect">À vérifier <span class="hint" id="admFlagCount"></span></h3><div class="admin-list" id="adminFlagged"></div></div>
       </section>
 
@@ -421,11 +486,16 @@
       </section>
 
       <section id="admS-acces" role="tabpanel" aria-labelledby="admT-acces" hidden>
-        <h3 class="sect">Invités dans l'onglet Projets</h3>
-        <p class="hint">Seuls les administrateurs et les personnes invitées voient les projets. La personne crée un compte avec l'adresse que tu saisis ici. Avec « Lecture et modification », elle remplit aussi les critères et les documents des bâtiments.</p>
-        <form id="accessForm" class="access" autocomplete="off" novalidate><input id="acMail" type="email" maxlength="254" placeholder="adresse@exemple.fr" aria-label="E-mail de la personne à inviter"><select id="acRight" aria-label="Droits"><option value="0">Lecture</option><option value="1">Lecture et modification</option></select><button class="btn small primary" type="submit">Inviter</button></form>
-        <p class="err" id="acErr" role="alert"></p>
-        <div class="admin-list" id="adminAccess"></div>
+        <h3 class="sect">Inviter quelqu'un</h3>
+        <p class="hint">La personne crée son compte avec l'adresse e-mail que tu saisis ici. Sans invitation, on ne voit rien du site. Le droit « Modification » permet d'ajouter et de modifier des fiches, et d'écrire des commentaires.</p>
+        <form id="accessForm" class="invite" autocomplete="off" novalidate>
+          <input id="acMail" type="email" maxlength="254" placeholder="adresse@exemple.fr" aria-label="E-mail de la personne à inviter">
+          <div id="acRights"></div>
+          <p class="err" id="acErr" role="alert"></p>
+          <button class="btn primary" type="submit">Inviter</button>
+        </form>
+        <h3 class="sect">Personnes invitées <span class="hint" id="admAccessCount"></span></h3>
+        <div class="adm-rows" id="adminAccess"></div>
         <h3 class="sect">Comptes <span class="hint" id="admUserCount"></span></h3>
         <input id="admUserSearch" class="search adm-usearch" type="search" maxlength="80" autocomplete="off" placeholder="Rechercher un compte…" aria-label="Rechercher un compte" hidden>
         <div class="admin-list" id="adminUsers"></div>
@@ -436,17 +506,18 @@
 
 <script src="assets/vendor/leaflet/leaflet.js"></script>
 <script src="assets/vendor/supabase/supabase.js"></script>
-<script src="assets/js/config.js"></script>
-<script src="assets/js/utils.js"></script>
-<script src="assets/js/model.js"></script>
-<script src="assets/js/api-local.js"></script>
-<script src="assets/js/api-supabase.js"></script>
-<script src="assets/js/captcha.js"></script>
-<script src="assets/js/api.js"></script>
-<script src="assets/js/maptools.js"></script>
-<script src="assets/js/docs.js"></script>
-<script src="assets/js/export.js"></script>
-<script src="assets/js/app.js"></script>
+<script src="assets/js/config.js?v=47"></script>
+<script src="assets/js/utils.js?v=47"></script>
+<script src="assets/js/model.js?v=47"></script>
+<script src="assets/js/api-local.js?v=47"></script>
+<script src="assets/js/api-supabase.js?v=47"></script>
+<script src="assets/js/captcha.js?v=47"></script>
+<script src="assets/js/api.js?v=47"></script>
+<script src="assets/js/maptools.js?v=47"></script>
+<script src="assets/js/sketch.js?v=47"></script>
+<script src="assets/js/docs.js?v=47"></script>
+<script src="assets/js/export.js?v=47"></script>
+<script src="assets/js/app.js?v=47"></script>
 <div id="printSheet" aria-hidden="true"></div>
 </body>
 </html>
