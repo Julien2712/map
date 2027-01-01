@@ -216,8 +216,8 @@ Pith.backends.supabase = (() => {
     },
 
     async signUp({ email, password, displayName }) {
-      pendingSignup = { email, type: 'signup' };
       const meta = { display_name: displayName || '', accepted_terms: 'true', terms_version: config.TERMS_VERSION }, captchaToken = await Pith.captcha.token();
+      pendingSignup = { email, password, meta };                           // gardés en mémoire le temps de saisir le code
       check(await sb.auth.signUp({ email, password, options: { data: meta, emailRedirectTo: location.origin + location.pathname + '?confirmed=1', ...(captchaToken ? { captchaToken } : {}) } }), 'Création du compte impossible.');
       return { needsConfirmation: true, email };
     },
@@ -225,7 +225,12 @@ Pith.backends.supabase = (() => {
     async confirmSignup(code) {
       if (!pendingSignup) throw new Error('Recommence l’inscription.');
       if (!/^\d{6,10}$/.test(code)) throw new Error('Le code est composé de chiffres uniquement.');
-      check(await sb.auth.verifyOtp({ email: pendingSignup.email, token: code, type: pendingSignup.type }), 'Code incorrect ou expiré.');
+      check(await sb.auth.verifyOtp({ email: pendingSignup.email, token: code, type: 'signup' }), 'Code incorrect ou expiré.');
+      /* Si quelqu'un d'autre avait commencé une inscription avec cette adresse, Supabase a gardé SON mot de passe :
+         on remet toujours celui de la personne qui vient de prouver qu'elle reçoit les e-mails, et on ferme toute autre session. */
+      const mine = pendingSignup, up = await sb.auth.updateUser({ password: mine.password, data: mine.meta });
+      if (up.error && up.error.code !== 'same_password' && !/different from the old/i.test(up.error.message || '')) { await sb.auth.signOut().catch(() => {}); throw new Error('Ton adresse est confirmée, mais le mot de passe n’a pas pu être enregistré. Utilise « Mot de passe oublié ».'); }
+      await sb.auth.signOut({ scope: 'others' }).catch(() => {});
       pendingSignup = null; await refreshUser();
     },
     async signIn({ email, password }) { const captchaToken = await Pith.captcha.token(); check(await sb.auth.signInWithPassword({ email, password, ...(captchaToken ? { options: { captchaToken } } : {}) })); await refreshUser(); },

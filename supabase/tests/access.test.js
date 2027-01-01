@@ -154,6 +154,32 @@ const conn = { host: 'localhost', port: 54329, user: 'postgres', password: 'pw',
   r = await as(MC, ...ins('orient', 'douces', { icon: 'pelle', points: [pt, { p: [48.171, 2.252], i: 'pont' }], sketch: [good, { ...good, t: 'arrow', d: true }, { t: 'text', c: '#aa3300', w: 3, s: 'Voie verte', pts: [[48.17, 2.25]] }] })); ok('icône, plusieurs repères et esquisse', !r.err, r);
   for (const [n, x] of [['icône douteuse', { icon: '<x>' }], ['repère hors commune', { points: [{ p: [45, 2] }] }], ['31 repères', { points: Array(31).fill(pt) }], ['repère avec autre chose', { points: [{ ...pt, x: 1 }] }], ['repère null', { points: [{ p: null }] }], ['liste vide', { points: [] }], ['couleur CSS', { sketch: [{ ...good, c: 'red;x' }] }], ['dessin inconnu', { sketch: [{ ...good, t: 'image' }] }], ['texte avec balise', { sketch: [{ t: 'text', c: '#aa3300', w: 3, s: '<img>', pts: [[48.17, 2.25]] }] }], ['trait sans points', { sketch: [{ ...good, pts: [[48.17, 2.25]] }] }], ['501 points', { sketch: [{ ...good, pts: Array(501).fill([48.17, 2.25]) }] }], ['81 dessins', { sketch: Array(81).fill(good) }], ['épaisseur', { sketch: [{ ...good, w: 99 }] }]]) { r = await as(MC, ...ins('orient', 'douces', x)); ok(n + ' : refusé', !!r.err, r); }
 
+  console.log('\n[Injections SQL et droits cachés]');
+  const SQLI = ["'; drop table public.reports; --", "x' or '1'='1", "1); delete from public.members; --", "$$; update public.profiles set role='admin'; $$", "\\'; select pg_sleep(5); --", "' union select email from auth.users --"];
+  const before = (await val("select (select count(*) from public.reports)::int a,(select count(*) from public.members)::int b,(select count(*) from public.profiles where role='admin')::int c"))[0];
+  for (const [i, x] of SQLI.entries()) {
+    const t0 = Date.now(), o = [];
+    o.push(await as(MC, ...ins('orient', 'douces', { title: x.slice(0, 80), place: x.slice(0, 80), description: x })));
+    o.push(await as(MC, 'select * from public.nearby_in(48.17,2.25,200,$1)', [x]));
+    o.push(await as(MC, 'update public.profiles set display_name=$1 where id=$2', [x.slice(0, 40), MC]));
+    o.push(await as(MC, 'insert into public.report_comments (report_id,body) select id,$1 from public.reports limit 1', [x]));
+    o.push(await as(ADM, 'insert into public.members (email,rights,sensitive) values ($1,$2,false)', [x, '{"voirie":1}']));
+    o.push(await as(ADM, 'select public.admin_set_role($1,$2)', [MC, x]));
+    ok(`injection ${i + 1} : rien ne s’exécute`, Date.now() - t0 < 4000, o);
+    await admin.query('delete from public.reports where title=$1', [x.slice(0, 80)]); await admin.query('delete from public.members where email=$1', [x.toLowerCase()]);
+  }
+  r = (await val("select (select count(*) from public.reports)::int a,(select count(*) from public.members)::int b,(select count(*) from public.profiles where role='admin')::int c"))[0]; ok('après les injections : rien de supprimé, aucun nouvel admin', JSON.stringify(r) === JSON.stringify(before), [before, r]);
+  r = await val("select p.oid::regprocedure::text f from pg_proc p join pg_namespace n on n.oid=p.pronamespace join pg_language l on l.oid=p.prolang where n.nspname in ('public','private') and l.lanname='plpgsql' and p.prosrc ~* '\\mexecute\\M'"); ok('aucune fonction ne fabrique de requête à partir d’un texte', r.length === 0, r);
+  r = await val("select c.relname, x.p from pg_class c join pg_namespace n on n.oid=c.relnamespace cross join unnest(array['TRUNCATE','TRIGGER','REFERENCES']) x(p) where n.nspname='public' and c.relkind in ('r','v') and (has_table_privilege('anon',c.oid,x.p) or has_table_privilege('authenticated',c.oid,x.p))"); ok('personne ne peut vider une table', r.length === 0, r);
+  r = await val("select c.relname, x.p from pg_class c join pg_namespace n on n.oid=c.relnamespace cross join unnest(array['SELECT','INSERT','UPDATE','DELETE']) x(p) where n.nspname='public' and c.relkind in ('r','v','m') and (has_table_privilege('anon',c.oid,x.p))"); ok('sans connexion : aucun droit sur aucune table', r.length === 0, r);
+  r = await val("select p.oid::regprocedure::text f from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='private' and has_schema_privilege('authenticated','private','usage') and has_function_privilege('authenticated',p.oid,'execute') order by 1"); console.log('   fonctions internes appelables :', r.map(x => x.f).join(' ; '));
+  r = await val("select tablename,policyname,roles::text from pg_policies where schemaname in ('public','storage') and ('anon'=any(roles) or 'public'=any(roles))"); ok('aucune règle ouverte aux visiteurs', r.length === 0, r);
+
+  const counts = async () => { const t = (await val("select tablename t from pg_tables where schemaname in ('public','storage') or (schemaname='auth' and tablename='users') order by 1")).map(x => x.t), o = {}; for (const x of t) { const s = x === 'users' ? 'auth' : ['objects', 'buckets'].includes(x) ? 'storage' : 'public'; o[x] = (await val(`select count(*)::int n, md5(coalesce(string_agg(y::text, '|' order by y::text), '')) h from ${s}.${x} y`))[0]; } return JSON.stringify(o); };
+  const c0 = await counts(); await admin.query(sql('supabase/A-LANCER.sql')); ok('le dernier fichier SQL ne supprime et ne modifie aucune donnée', c0 === await counts());
+  r = await val(sql('supabase/CONTROLE-SECURITE.sql')); ok('fichier de contrôle : tout est OK', r.length === 12 && r.slice(0, 10).every(x => x['résultat'] === 'OK'), r); ok('le contrôle ne change rien', c0 === await counts());
+  await admin.query('grant select on public.members to anon'); r = await val(sql('supabase/CONTROLE-SECURITE.sql')); ok('le contrôle repère bien une faille', /members/.test(r[1]['résultat']), r[1]); await admin.query('revoke select on public.members from anon');
+
   console.log('\n[Requêtes du site]');
   const cols = /const COLS = '([^']+)'/.exec(fs.readFileSync(__dirname + '/api-supabase.js', 'utf8'))[1]; r = await as(MC, `select ${cols} from public.reports order by created_at desc, id limit 1000`); ok('la liste des fiches demandée par le site est acceptée', !r.err && r.n > 3, r.err);
 

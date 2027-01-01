@@ -9,7 +9,7 @@ Dans Supabase : **Authentication > Emails > Templates**. Pour chaque modèle, co
 | Magic link | `code.html` | Ton code de vérification · Pithiviers d'un coup d'œil |
 | Reset password | `reset-password.html` | Nouveau mot de passe · Pithiviers d'un coup d'œil |
 
-Le modèle « Change email address » est celui qui part quand un visiteur anonyme crée son compte (c'est le cas le plus courant sur ce site).
+**Important pour la sécurité** : « Confirm sign up » et « Change email address » contiennent seulement un code, pas de lien. Avec un lien, quelqu'un pourrait commencer une inscription avec l'adresse d'un invité et attendre qu'il clique pour activer le compte. Remplace donc bien les modèles d'origine de Supabase.
 Les e-mails partent de `noreply@mail.app.supabase.io` (limité à quelques e-mails par heure) : pour un envoi fiable en production, configurer un SMTP dédié dans Authentication > Emails > SMTP Settings.
 
 ## Codes de confirmation (changer d'e-mail / de mot de passe)

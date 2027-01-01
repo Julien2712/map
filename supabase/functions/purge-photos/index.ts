@@ -9,7 +9,11 @@ const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { sta
 
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'method' }, 405);
-  const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+  // Nouvelles clés Supabase (SUPABASE_SECRET_KEYS) si elles existent, sinon l'ancienne : Supabase retire les anciennes clés courant 2027.
+  let key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  try { const all = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}'); key = all.default ?? (Object.values(all)[0] as string) ?? key; } catch { /* on garde l'ancienne */ }
+  if (!key) return json({ error: 'cle' }, 500);
+  const sb = createClient(Deno.env.get('SUPABASE_URL')!, key, { auth: { persistSession: false } });
 
   const q = await sb.from('photo_trash').select('path').order('queued_at').limit(200);
   if (q.error) return json({ error: 'lecture' }, 500);
