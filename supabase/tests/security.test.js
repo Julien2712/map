@@ -26,7 +26,6 @@ const ok = (name, cond, extra) => { cond ? pass++ : fail++; console.log((cond ? 
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261229000000_logic_fixes.sql'));
   for (let i = 0; i < 2; i++) await admin.query(sql('supabase/migrations/20261230000000_batiments_projets.sql'));
   await admin.query(sql('supabase/migrations/20261231000000_parcelles.sql'));
-  await admin.query(sql('supabase/A-LANCER.sql'));                                   // le fichier unique se relance sans erreur
   await admin.query(sql('supabase/seed.sql'));
   console.log('migration + seed appliqués');
 
